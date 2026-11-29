@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.discover-ftc-event-videos]
 verify_jwt = false
+
+[functions.sync-ftc-events]
+verify_jwt = false
