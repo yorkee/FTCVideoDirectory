@@ -7,6 +7,8 @@ import EventVideos from './components/events/EventVideos';
 type FirstRecord = Record<string, unknown>;
 type Match = {
   matchNumber: number;
+  firstSeries?: number;
+  videos?: { youtubeVideoId: string; startSeconds: number; youtubeUrl: string }[];
   description: string;
   tournamentLevel: string;
   startTime: string | null;
@@ -133,9 +135,13 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
               const thisTeamRed = match.redTeams.some(item => Number(item.teamNumber ?? item.team) === team.team_number);
               const thisTeamBlue = match.blueTeams.some(item => Number(item.teamNumber ?? item.team) === team.team_number);
               return <div className="match-row" key={`${match.tournamentLevel}-${match.matchNumber}-${index}`}>
-                <div className="match-label"><strong>{match.description || `${match.tournamentLevel === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.tournamentLevel === 'playoff' ? 'PLAYOFF' : 'QUALIFICATION'}{match.startTime ? ` · ${new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</small></div>
+                <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.tournamentLevel.toLowerCase() === 'playoff' ? 'PLAYOFF' : 'QUALIFICATION'}{match.startTime ? ` · ${new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</small></div>
                 <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span>RED</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b>{redWon && <Trophy size={13} />}</div>
                 <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span>BLUE</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b>{blueWon && <Trophy size={13} />}</div>
+                <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+                  {(match.videos ?? []).map((video, i) => <a key={`${video.youtubeVideoId}-${video.startSeconds}`} href={video.youtubeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>)}
+                  {!match.videos?.length && <small>Video unavailable</small>}
+                </div>
                 {!played && <span className="match-upcoming"><Clock3 size={12} /> NOT SCORED</span>}
               </div>;
             })}</div>}
