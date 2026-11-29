@@ -40,6 +40,7 @@ function normalizeMatch(match: FirstRecord) {
   const teams = Array.isArray(match.teams) ? match.teams as FirstRecord[] : [];
   return {
     matchNumber: Number(match.matchNumber ?? 0),
+    firstSeries: Number(match.series ?? 0),
     description: typeof match.description === "string" ? match.description : "",
     tournamentLevel: typeof match.tournamentLevel === "string" ? match.tournamentLevel : "qual",
     startTime: typeof match.startTime === "string" ? match.startTime : null,
@@ -341,10 +342,19 @@ Deno.serve(async (req: Request) => {
         storedEvent = refreshed as FirstRecord | null;
       }
 
+      const { data: recordings, error: recordingsError } = await supabase.from("ftc_event_videos")
+        .select("youtube_url,recording_type,verified").eq("season_year", seasonYear).eq("event_code", eventCode)
+        .eq("verified", true).eq("recording_type", "competition").order("youtube_url");
+      if (recordingsError) throw new Error("Could not load event recordings: " + recordingsError.message);
+      const primaryRecording = recordings?.[0];
+      const { data: published, error: publishedError } = await supabase.from("ftc_matches")
+        .select("match_phase,match_number,first_series,ftc_match_teams(team_number,alliance,station),ftc_match_videos(youtube_video_id,start_seconds,youtube_url)")
+        .eq("season_year", seasonYear).eq("event_code", eventCode);
+      if (publishedError) throw new Error("Could not load published matches: " + publishedError.message);
       const eventWithVideo = {
         ...event,
-        youtubeUrl: text(storedEvent?.youtube_url),
-        youtubeVerified: Boolean(storedEvent?.youtube_verified),
+        youtubeUrl: primaryRecording?.youtube_url ?? text(storedEvent?.youtube_url),
+        youtubeVerified: Boolean(primaryRecording || storedEvent?.youtube_verified),
       };
 
       const levels = ["qual", "playoff"];
@@ -359,11 +369,23 @@ Deno.serve(async (req: Request) => {
         ]);
         matchesForEvent.push(...mergeScheduleAndResults(schedulePayload, resultPayload, level));
       }
-      const matches = matchesForEvent.map(match => normalizeMatch(match))
+      const matches = matchesForEvent.map(match => {
+        const normalized = normalizeMatch(match);
+        const level = normalized.tournamentLevel.toLowerCase();
+        const phase = level === "playoff" ? "playoff" : ["qual", "qualification"].includes(level) ? "qualification" : null;
+        const roster = [...normalized.redTeams, ...normalized.blueTeams].map(t => `${String(t.station).toLowerCase()}:${Number(t.teamNumber)}`).sort().join(",");
+        const candidates = (published ?? []).filter(row => row.match_phase === phase &&
+          row.match_number === normalized.matchNumber && row.first_series === normalized.firstSeries &&
+          row.ftc_match_teams.map(t => `${t.alliance}${t.station}:${t.team_number}`).sort().join(",") === roster);
+        const videos = candidates.length === 1 ? candidates[0].ftc_match_videos.map(v => ({
+          youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url
+        })).sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds) : [];
+        return { ...normalized, videos };
+      })
         .filter(match => [...match.redTeams, ...match.blueTeams].some(team => Number(team.teamNumber) === teamNumber))
-        .sort((a, b) => a.tournamentLevel === b.tournamentLevel
-          ? a.matchNumber - b.matchNumber
-          : a.tournamentLevel === "qual" ? -1 : 1);
+        .sort((a, b) => a.tournamentLevel.toLowerCase() === b.tournamentLevel.toLowerCase()
+          ? a.firstSeries - b.firstSeries || a.matchNumber - b.matchNumber
+          : a.tournamentLevel.toLowerCase() === "playoff" ? 1 : -1);
       enrichedEvents.push({ event: eventWithVideo, matches });
     }
 
