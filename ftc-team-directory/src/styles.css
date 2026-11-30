@@ -1062,3 +1062,17 @@ button {
   .match-alliance b { font-size: 23px; }
   .match-video-actions { gap: 8px; }
 }
+
+/* Option B: compact three-column scoreboard. */
+.match-row { grid-template-columns: minmax(100px, .65fr) repeat(2,minmax(0,1fr)); column-gap: 16px; }
+.match-label { grid-column: 1; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; }
+.match-alliance, .match-alliance.blue { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto; justify-items: start; align-content: start; gap: 3px; padding: 0; }
+.match-alliance > .alliance-label, .match-alliance.blue > .alliance-label { grid-column: 1; grid-row: 1; justify-self: start; }
+.match-alliance b, .match-alliance.blue b { grid-column: 1; grid-row: 2; line-height: 1.15; }
+.match-alliance small, .match-alliance.blue small { grid-column: 1; grid-row: 3; text-align: left; }
+.match-video-links { grid-column: 2 / -1; }
+@media (max-width: 560px) {
+  .match-row { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 12px; }
+  .match-label { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
+  .match-video-links { grid-column: 1 / -1; }
+}
