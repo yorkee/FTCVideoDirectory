@@ -1018,3 +1018,16 @@ button {
 .match-video-copy button { border: 1px solid var(--brand-red); color: var(--brand-red); background: white; border-radius: 5px; padding: 8px 12px; font-size: 13px; white-space: nowrap; }
 .copy-feedback { font-size: 12px; color: #172338; }
 .copy-feedback:empty { display: none; }
+
+/* Keep watch action, selectable URL and copy action on one line. */
+.match-video-item { grid-template-columns: max-content minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.match-video-item > a { white-space: nowrap; }
+.match-video-copy { align-items: center; }
+.copy-feedback { grid-column: 1 / -1; }
+@media (max-width: 480px) {
+  .match-video-item { column-gap: 6px; }
+  .match-video-item > a, .match-video-copy button { font-size: 12px; }
+  .match-video-copy { gap: 4px; }
+  .match-video-copy button { padding-inline: 6px; }
+  .match-video-copy input { padding-inline: 4px; }
+}
