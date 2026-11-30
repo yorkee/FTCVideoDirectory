@@ -373,10 +373,21 @@ Deno.serve(async (req: Request) => {
         const normalized = normalizeMatch(match);
         const level = normalized.tournamentLevel.toLowerCase();
         const phase = level === "playoff" ? "playoff" : ["qual", "qualification"].includes(level) ? "qualification" : null;
-        const roster = [...normalized.redTeams, ...normalized.blueTeams].map(t => `${String(t.station).toLowerCase()}:${Number(t.teamNumber)}`).sort().join(",");
-        const candidates = (published ?? []).filter(row => row.match_phase === phase &&
-          row.match_number === normalized.matchNumber && row.first_series === normalized.firstSeries &&
-          row.ftc_match_teams.map(t => `${t.alliance}${t.station}:${t.team_number}`).sort().join(",") === roster);
+        const officialTeams = [...normalized.redTeams, ...normalized.blueTeams];
+        const roster = officialTeams.map(t => `${String(t.station).toLowerCase()}:${Number(t.teamNumber)}`).sort().join(",");
+        const teamSet = officialTeams.map(t => Number(t.teamNumber)).sort((a,b)=>a-b).join(",");
+        const displayNumber = phase === "playoff" ? Number(normalized.description.match(/(?:playoff|match)\s*#?\s*(\d+)/i)?.[1] ?? 0) : normalized.matchNumber;
+        const candidates = (published ?? []).filter(row => {
+          if (row.match_phase !== phase) return false;
+          const teams = row.ftc_match_teams;
+          const exact = row.match_number === normalized.matchNumber && row.first_series === normalized.firstSeries &&
+            teams.map(t => `${t.alliance}${t.station}:${t.team_number}`).sort().join(",") === roster;
+          if (exact) return true;
+          if (teams.length !== 4 || officialTeams.length !== 4 || !teams.every(t => t.alliance == null && t.station == null)) return false;
+          if (teams.map(t => Number(t.team_number)).sort((a,b)=>a-b).join(",") !== teamSet) return false;
+          return phase === "qualification" ? row.match_number === normalized.matchNumber :
+            phase === "playoff" && row.first_series === 0 && displayNumber > 0 && row.match_number === displayNumber;
+        });
         const videos = candidates.length === 1 ? candidates[0].ftc_match_videos.map(v => ({
           youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url
         })).sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds) : [];
