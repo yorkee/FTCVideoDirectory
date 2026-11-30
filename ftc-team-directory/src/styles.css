@@ -946,3 +946,48 @@ button {
 .team-number, .feature-icon, .start-icon, .empty-icon { background: var(--brand-tint); }
 .team-card:hover { border-color: var(--brand-red); }
 .spinner { border-color: var(--brand-tint); border-top-color: var(--brand-red); }
+
+/* Larger, readable typography throughout search and match results. */
+.brand-copy strong { font-size: 19px; }
+.brand-copy small { font-size: 12px; }
+.season-pill, .first-link { font-size: 13px; }
+.search-modes button, .search-box input { font-size: 17px; }
+.search-label span:first-child, .search-hint, .search-foot,
+.search-foot span:last-child, .search-shortcut { font-size: 13px; }
+.section-heading h2 { font-size: 32px; }
+.eyebrow.dark, .result-count, .team-number, .view-link { font-size: 13px; }
+.team-identity h3 { font-size: 23px; }
+.team-identity h3:first-child { font-size: 19px; }
+.card-bottom { font-size: 13px; gap: 8px; flex-wrap: wrap; }
+.start-state strong, .empty-state h3 { font-size: 19px; }
+.start-state p, .empty-state p, .loading-state, .text-button { font-size: 15px; }
+.feature strong { font-size: 15px; }
+.feature small, .footer { font-size: 12px; }
+.modal-kicker, .modal-number, .modal-done { font-size: 14px; }
+.match-history-heading strong, .event-history-top h3 { font-size: 19px; }
+.match-history-heading small, .match-refresh, .match-retry,
+.match-history-state, .match-history-empty, .event-code, .event-match-count,
+.event-meta, .match-label small, .match-alliance > span, .match-alliance small,
+.match-upcoming, .event-no-matches, .first-attribution { font-size: 13px; }
+.match-label strong, .match-row a, .match-row > div > small { font-size: 15px; }
+.match-alliance b { font-size: 19px; }
+.event-youtube-link { font-size: 15px; }
+.event-youtube-link span { font-size: 12px; }
+@media (max-width: 760px) {
+  .brand-copy strong { font-size: 16px; }
+  .brand-copy small, .season-pill { font-size: 10px; }
+  .section-heading h2 { font-size: 27px; }
+  .search-box input { font-size: 16px; }
+  .search-foot, .search-foot span:last-child { font-size: 11px; }
+}
+@media (max-width: 480px) {
+  .topbar { padding-inline: 14px; gap: 8px; }
+  .brand { gap: 8px; }
+  .brand-copy strong { font-size: 14px; }
+  .brand-copy small { font-size: 9px; }
+  .season-pill { font-size: 9px; padding: 6px; }
+  .match-alliance small, .match-alliance > span { font-size: 12px; }
+  .match-alliance { grid-template-columns: 1fr auto; }
+  .match-alliance > span { grid-column: 1 / -1; }
+  .search-foot { gap: 8px; flex-wrap: wrap; }
+}
