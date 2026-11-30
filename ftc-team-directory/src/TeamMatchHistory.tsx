@@ -53,11 +53,10 @@ function dateRange(event: FirstRecord): string {
   if (!start) return end;
   return end && end !== start ? `${start} – ${end}` : start;
 }
-function teamList(teams: FirstRecord[], teamNumber: number): string {
-  return teams.map(team => {
-    const number = Number(team.teamNumber ?? team.team ?? 0);
-    return number ? `#${number}${number === teamNumber ? ' (this team)' : ''}` : '';
-  }).filter(Boolean).join(' · ') || 'Alliance details pending';
+function teamList(teams: FirstRecord[], teamNumber: number) {
+  const numbers = teams.map(team => Number(team.teamNumber ?? team.team ?? 0)).filter(Boolean);
+  if (!numbers.length) return 'Alliance details pending';
+  return numbers.map((number, index) => <span key={index}>{index > 0 && ' · '}{number === teamNumber ? <strong className="current-team-number">#{number}</strong> : `#${number}`}</span>);
 }
 function isPlayed(match: Match): boolean {
   return match.scoreRedFinal !== null && match.scoreBlueFinal !== null;
