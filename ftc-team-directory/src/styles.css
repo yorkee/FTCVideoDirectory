@@ -1002,3 +1002,6 @@ button {
 @media (max-width: 560px) {
   .match-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+
+.match-alliance > .alliance-label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.match-alliance > .alliance-label svg { flex-shrink: 0; }
