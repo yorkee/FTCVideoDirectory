@@ -1031,3 +1031,6 @@ button {
   .match-video-copy button { padding-inline: 6px; }
   .match-video-copy input { padding-inline: 4px; }
 }
+
+/* Give each match result additional vertical breathing room. */
+.match-row { padding-block: 16px; position: relative; }
