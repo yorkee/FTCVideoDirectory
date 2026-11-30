@@ -1076,3 +1076,9 @@ button {
   .match-label { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
   .match-video-links { grid-column: 1 / -1; }
 }
+
+/* Compact result window and inline alliance scores. */
+.team-modal { width: min(100%, 860px); max-width: 860px; }
+.match-alliance, .match-alliance.blue { grid-template-columns: max-content minmax(0,1fr); grid-template-rows: auto auto; align-items: center; column-gap: 10px; }
+.match-alliance b, .match-alliance.blue b { grid-column: 2; grid-row: 1; justify-self: start; }
+.match-alliance small, .match-alliance.blue small { grid-column: 1 / -1; grid-row: 2; }
