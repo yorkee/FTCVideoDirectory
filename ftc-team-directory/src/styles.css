@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&family=Montserrat:wght@500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 :root {
   font-family: "DM Sans", sans-serif;
   color: #172338;
@@ -925,3 +925,24 @@ button {
 .hero.compact-search .search-box { background: #fff; }
 .hero.compact-search + .content-section { padding-top: 24px; }
 @media (max-width: 760px) { .hero.compact-search { padding-bottom: 12px; } .hero.compact-search + .content-section { padding-top: 20px; } }
+
+/* Infinity Tech-inspired branding. Keep result cards light and alliance colors distinct. */
+:root { --brand-red: #b50b3e; --brand-red-dark: #920832; --brand-tint: #fcecf1; }
+.topbar, .hero { background: var(--brand-red); color: #fff; }
+.brand-mark, .brand-copy small, .season-pill, .first-link,
+.hero .eyebrow, .hero h1 em, .hero-description, .hero-note { color: #fff; }
+.season-pill { border-color: #ffffff70; }
+.brand-copy strong { font-family: "Montserrat", sans-serif; font-weight: 800; letter-spacing: .13em; }
+.brand-copy small { font-family: "Montserrat", sans-serif; font-weight: 600; letter-spacing: .09em; }
+.hero h1, .section-heading h2, .team-identity h3, .team-modal h2,
+.event-history-top h3 { font-family: "Montserrat", sans-serif; font-weight: 700; letter-spacing: .015em; }
+.search-modes button[aria-pressed="true"], .modal-done { background: var(--brand-red); color: #fff; }
+.search-modes button[aria-pressed="true"]:hover, .modal-done:hover { background: var(--brand-red-dark); }
+.search-box:focus-within { border-color: var(--brand-red); box-shadow: 0 0 0 3px #b50b3e20; }
+.eyebrow.dark, .team-number, .team-identity h3:first-child, .view-link,
+.modal-kicker, .event-code, .text-button, .feature-icon, .start-icon, .empty-icon,
+.search-foot svg, .footer i, .first-attribution a, .match-row a { color: var(--brand-red); }
+.eyebrow.dark b { background: var(--brand-red); }
+.team-number, .feature-icon, .start-icon, .empty-icon { background: var(--brand-tint); }
+.team-card:hover { border-color: var(--brand-red); }
+.spinner { border-color: var(--brand-tint); border-top-color: var(--brand-red); }
