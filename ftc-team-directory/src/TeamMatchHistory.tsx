@@ -53,11 +53,10 @@ function dateRange(event: FirstRecord): string {
   if (!start) return end;
   return end && end !== start ? `${start} – ${end}` : start;
 }
-function teamList(teams: FirstRecord[], teamNumber: number): string {
-  return teams.map(team => {
-    const number = Number(team.teamNumber ?? team.team ?? 0);
-    return number ? `#${number}${number === teamNumber ? ' (this team)' : ''}` : '';
-  }).filter(Boolean).join(' · ') || 'Alliance details pending';
+function teamList(teams: FirstRecord[], teamNumber: number) {
+  const numbers = teams.map(team => Number(team.teamNumber ?? team.team ?? 0)).filter(Boolean);
+  if (!numbers.length) return 'Alliance details pending';
+  return numbers.map((number, index) => <span key={index}>{index > 0 && ' · '}{number === teamNumber ? <strong className="current-team-number">#{number}</strong> : `#${number}`}</span>);
 }
 function isPlayed(match: Match): boolean {
   return match.scoreRedFinal !== null && match.scoreBlueFinal !== null;
@@ -67,6 +66,11 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
   const [history, setHistory] = useState<HistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [copyFeedback, setCopyFeedback] = useState<Record<string, string>>({});
+  async function copyVideo(url: string) {
+    try { await navigator.clipboard.writeText(url); setCopyFeedback(prev => ({ ...prev, [url]: 'Copied!' })); }
+    catch { setCopyFeedback(prev => ({ ...prev, [url]: 'Select and copy the URL manually' })); }
+  }
 
   async function loadHistory() {
     if (!hasSupabaseConfig || !supabase) {
@@ -134,13 +138,19 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
               const blueWon = match.scoreRedFinal !== null && match.scoreBlueFinal !== null && match.scoreBlueFinal > match.scoreRedFinal;
               const thisTeamRed = match.redTeams.some(item => Number(item.teamNumber ?? item.team) === team.team_number);
               const thisTeamBlue = match.blueTeams.some(item => Number(item.teamNumber ?? item.team) === team.team_number);
-              return <div className="match-row" key={`${match.tournamentLevel}-${match.matchNumber}-${index}`}>
-                <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.tournamentLevel.toLowerCase() === 'playoff' ? 'PLAYOFF' : 'QUALIFICATION'}{match.startTime ? ` · ${new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</small></div>
-                <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span>RED</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b>{redWon && <Trophy size={13} />}</div>
-                <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span>BLUE</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b>{blueWon && <Trophy size={13} />}</div>
-                <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                  {(match.videos ?? []).map((video, i) => <a key={`${video.youtubeVideoId}-${video.startSeconds}`} href={video.youtubeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>)}
-                  {!match.videos?.length && <small>Video unavailable</small>}
+              const primaryVideo = match.videos?.[0];
+              return <div className={`match-row${primaryVideo ? " match-row-clickable" : ""}`} key={`${match.tournamentLevel}-${match.matchNumber}-${index}`}>
+                <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.startTime ? new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</small></div>
+                <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span className="alliance-label">RED{redWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b></div>
+                <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span className="alliance-label">BLUE{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b></div>
+                {primaryVideo && <a className="match-row-overlay" href={primaryVideo.youtubeUrl} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${match.description || 'match ' + match.matchNumber}`} />}
+                <div className="match-video-links">
+                  {(match.videos ?? []).map((video, i) => <div className="match-video-item" key={`${video.youtubeVideoId}-${video.startSeconds}`}>
+                    <a href={video.youtubeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>
+                    <div className="match-video-actions"><button type="button" onClick={() => void copyVideo(video.youtubeUrl)}>Copy link</button><details open={copyFeedback[video.youtubeUrl] === 'Select and copy the URL manually' ? true : undefined}><summary>Show URL</summary><input readOnly value={video.youtubeUrl} aria-label={`YouTube URL for recording ${i + 1}`} onFocus={e => e.currentTarget.select()} /></details></div>
+                    <span className="copy-feedback" role="status">{copyFeedback[video.youtubeUrl] ?? ''}</span>
+                  </div>)}
+                  {!primaryVideo && <small>Video unavailable</small>}
                 </div>
                 {!played && <span className="match-upcoming"><Clock3 size={12} /> NOT SCORED</span>}
               </div>;
