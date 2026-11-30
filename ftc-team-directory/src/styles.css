@@ -1034,3 +1034,31 @@ button {
 
 /* Give each match result additional vertical breathing room. */
 .match-row { padding-block: 16px; position: relative; }
+
+/* Clean scoreboard layout: scores first, minimal video controls. */
+.match-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px 12px; border-bottom-color: #e5e7eb; }
+.match-label { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
+.match-label strong { font-size: 16px; font-weight: 600; }
+.match-label small { font: 12px "DM Sans", sans-serif; color: #687386; }
+.match-alliance, .match-alliance.blue { background: transparent; padding: 4px 0; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; }
+.match-alliance.team-alliance { outline: none; }
+.match-alliance > .alliance-label { grid-column: 1; grid-row: 1; font: 700 13px "DM Sans", sans-serif; color: #b42338; }
+.match-alliance.blue > .alliance-label { grid-column: 2; justify-self: end; color: #245da8; }
+.match-alliance small { grid-column: 1; grid-row: 2; font-size: 15px; color: #475569; }
+.match-alliance b { grid-column: 2; grid-row: 1 / 3; font-size: 26px; font-weight: 700; }
+.match-alliance.blue { grid-template-columns: auto minmax(0,1fr); }
+.match-alliance.blue b { grid-column: 1; }
+.match-alliance.blue small { grid-column: 2; text-align: right; }
+.match-video-item { grid-template-columns: max-content minmax(0,1fr); }
+.match-video-actions { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.match-video-actions button, .match-video-actions summary { border: 0; background: transparent; color: #687386; font: 13px "DM Sans", sans-serif; cursor: pointer; padding: 4px 0; }
+.match-video-actions button:hover, .match-video-actions summary:hover { color: var(--brand-red); }
+.match-video-actions details[open] { flex-basis: 100%; min-width: 0; }
+.match-video-actions input { width: 100%; box-sizing: border-box; font-size: 13px; padding: 6px; border: 1px solid #dfe5ec; border-radius: 4px; }
+.match-video-item > a { font-size: 14px; }
+@media (max-width: 480px) {
+  .match-alliance { gap: 4px; }
+  .match-alliance small { font-size: 13px; }
+  .match-alliance b { font-size: 23px; }
+  .match-video-actions { gap: 8px; }
+}

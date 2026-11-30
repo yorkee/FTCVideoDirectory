@@ -140,14 +140,14 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
               const thisTeamBlue = match.blueTeams.some(item => Number(item.teamNumber ?? item.team) === team.team_number);
               const primaryVideo = match.videos?.[0];
               return <div className={`match-row${primaryVideo ? " match-row-clickable" : ""}`} key={`${match.tournamentLevel}-${match.matchNumber}-${index}`}>
-                <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.tournamentLevel.toLowerCase() === 'playoff' ? 'PLAYOFF' : 'QUALIFICATION'}{match.startTime ? ` · ${new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</small></div>
+                <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.startTime ? new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</small></div>
                 <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span className="alliance-label">RED{redWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b></div>
                 <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span className="alliance-label">BLUE{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b></div>
                 {primaryVideo && <a className="match-row-overlay" href={primaryVideo.youtubeUrl} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${match.description || 'match ' + match.matchNumber}`} />}
                 <div className="match-video-links">
                   {(match.videos ?? []).map((video, i) => <div className="match-video-item" key={`${video.youtubeVideoId}-${video.startSeconds}`}>
                     <a href={video.youtubeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>
-                    <div className="match-video-copy"><input readOnly value={video.youtubeUrl} aria-label={`YouTube URL for recording ${i + 1}`} onFocus={e => e.currentTarget.select()} /><button type="button" onClick={() => void copyVideo(video.youtubeUrl)}>Copy link</button></div>
+                    <div className="match-video-actions"><button type="button" onClick={() => void copyVideo(video.youtubeUrl)}>Copy link</button><details open={copyFeedback[video.youtubeUrl] === 'Select and copy the URL manually' ? true : undefined}><summary>Show URL</summary><input readOnly value={video.youtubeUrl} aria-label={`YouTube URL for recording ${i + 1}`} onFocus={e => e.currentTarget.select()} /></details></div>
                     <span className="copy-feedback" role="status">{copyFeedback[video.youtubeUrl] ?? ''}</span>
                   </div>)}
                   {!primaryVideo && <small>Video unavailable</small>}
