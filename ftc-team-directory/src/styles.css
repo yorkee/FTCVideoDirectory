@@ -1082,3 +1082,22 @@ button {
 .match-alliance, .match-alliance.blue { grid-template-columns: max-content minmax(0,1fr); grid-template-rows: auto auto; align-items: center; column-gap: 10px; }
 .match-alliance b, .match-alliance.blue b { grid-column: 2; grid-row: 1; justify-self: start; }
 .match-alliance small, .match-alliance.blue small { grid-column: 1 / -1; grid-row: 2; }
+
+/* Integrate the workflow with the branded header and search area. */
+section[aria-labelledby="how-it-works"] {
+  background: var(--brand-red);
+  color: #fff;
+  padding: 16px max(calc((100% - 1440px) / 2), 22px) 0;
+  display: flow-root;
+}
+section[aria-labelledby="how-it-works"] #how-it-works {
+  color: #fff;
+  margin: 0 0 12px !important;
+}
+section[aria-labelledby="how-it-works"] .feature-strip {
+  width: 100%;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  section[aria-labelledby="how-it-works"] { padding-inline: 14px; }
+}
