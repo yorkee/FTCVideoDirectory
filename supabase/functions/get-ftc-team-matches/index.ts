@@ -51,7 +51,7 @@ function normalizeMatch(match: FirstRecord) {
   };
 }
 async function firstGet(path: string, headers: HeadersInit) {
-  const response = await fetch(`${FIRST_BASE_URL}/${path}`, { headers });
+  const response = await fetch(`${FIRST_BASE_URL}/${path}`, { headers, signal: AbortSignal.timeout(20000) });
   if (!response.ok) {
     const retryAfter = response.headers.get("Retry-After");
     throw new Error(`FIRST API returned HTTP ${response.status}${retryAfter ? ` (Retry-After: ${retryAfter})` : ""}.`);
@@ -228,6 +228,7 @@ async function discoverYoutubeUrl(event: EventRow, apiKey: string): Promise<stri
 }
 
 Deno.serve(async (req: Request) => {
+  const requestStart = performance.now();
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed." }, 405);
 
@@ -259,7 +260,7 @@ Deno.serve(async (req: Request) => {
     const eventPayload = await firstGet(`${seasonYear}/events?teamNumber=${teamNumber}`, headers);
     if (!Array.isArray(eventPayload.events)) throw new Error("FIRST returned an unexpected events response.");
 
-    const events: Array<{ event: FirstRecord; matches: ReturnType<typeof normalizeMatch>[] }> = [];
+    console.log("match_history_first_events", { teamNumber, elapsedMs: Math.round(performance.now() - requestStart) });
     const eventRows = (eventPayload.events as FirstRecord[])
       .map(event => toEventRow(event, seasonYear))
       .filter((event): event is EventRow => Boolean(event));
@@ -277,27 +278,27 @@ Deno.serve(async (req: Request) => {
     }
 
     const youtubeApiKey = Deno.env.get("YOUTUBE_API_KEY");
-    const enrichedEvents: Array<{ event: FirstRecord; matches: ReturnType<typeof normalizeMatch>[] }> = [];
+    const eventCodes = [...new Set(eventRows.map(row => row.event_code))];
+    const saved = eventCodes.length ? await supabase.from("ftc_events").select("event_code,youtube_url,youtube_verified,youtube_last_searched_at,event_name").eq("season_year", seasonYear).in("event_code", eventCodes) : { data: [], error: null };
+    if (saved.error) throw new Error(saved.error.message);
+    const savedByCode = new Map((saved.data ?? []).map(row => [row.event_code, row]));
+    const discoveryJobs: Array<() => Promise<void>> = [];
+    const enrichedEvents = [];
 
     // Fetch the team's schedule/results and attach the persisted event record.
-    for (const event of eventPayload.events as FirstRecord[]) {
+    const sourceEvents = eventPayload.events as FirstRecord[];
+    for (let offset = 0; offset < sourceEvents.length; offset += 2) {
+      const batch = await Promise.all(sourceEvents.slice(offset, offset + 2).map(async event => {
+      const eventStart = performance.now();
       const eventCode = String(event.code ?? "");
       if (!eventCode) {
-        enrichedEvents.push({ event, matches: [] });
-        continue;
+        return { event, matches: [] };
       }
 
       const eventStreamUrl = getEventStreamUrl(event);
-      let storedEvent: FirstRecord | null = null;
-      const { data: eventRecord, error: eventReadError } = await supabase
-        .from("ftc_events")
-        .select("youtube_url,youtube_verified,youtube_last_searched_at,event_name")
-        .eq("season_year", seasonYear).eq("event_code", eventCode)
-        .maybeSingle();
-      if (eventReadError) throw new Error(`Could not load saved event link: ${eventReadError.message}`);
-      storedEvent = eventRecord as FirstRecord | null;
-
+      const storedEvent = savedByCode.get(eventCode) as FirstRecord | undefined;
       if (storedEvent && (eventStreamUrl !== text(storedEvent.youtube_url) || !storedEvent.youtube_verified || !text(storedEvent.youtube_url))) {
+        discoveryJobs.push(async () => {
         const row = eventRows.find(item => item.event_code === eventCode);
         if (row) {
           try {
@@ -336,20 +337,28 @@ Deno.serve(async (req: Request) => {
             console.error("Event video discovery failed:", youtubeError instanceof Error ? youtubeError.message : youtubeError);
           }
         }
-        const { data: refreshed } = await supabase.from("ftc_events")
-          .select("youtube_url,youtube_verified,youtube_last_searched_at,event_name")
-          .eq("season_year", seasonYear).eq("event_code", eventCode).maybeSingle();
-        storedEvent = refreshed as FirstRecord | null;
+        });
       }
 
-      const { data: recordings, error: recordingsError } = await supabase.from("ftc_event_videos")
+      const [recordingResponse, publishedResponse, matchGroups] = await Promise.all([
+        supabase.from("ftc_event_videos")
         .select("youtube_url,recording_type,verified").eq("season_year", seasonYear).eq("event_code", eventCode)
-        .eq("verified", true).eq("recording_type", "competition").order("youtube_url");
+        .eq("verified", true).eq("recording_type", "competition").order("youtube_url"),
+        supabase.from("ftc_matches")
+        .select("match_phase,match_number,first_series,ftc_match_teams(team_number,alliance,station),ftc_match_videos(youtube_video_id,start_seconds,youtube_url)")
+        .eq("season_year", seasonYear).eq("event_code", eventCode),
+        Promise.all(["qual", "playoff"].map(async level => {
+          const [schedulePayload, resultPayload] = await Promise.all([
+            firstGet(`${seasonYear}/schedule/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
+            firstGet(`${seasonYear}/matches/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
+          ]);
+          return mergeScheduleAndResults(schedulePayload, resultPayload, level);
+        })),
+      ]);
+      const { data: recordings, error: recordingsError } = recordingResponse;
+      const { data: published, error: publishedError } = publishedResponse;
       if (recordingsError) throw new Error("Could not load event recordings: " + recordingsError.message);
       const primaryRecording = recordings?.[0];
-      const { data: published, error: publishedError } = await supabase.from("ftc_matches")
-        .select("match_phase,match_number,first_series,ftc_match_teams(team_number,alliance,station),ftc_match_videos(youtube_video_id,start_seconds,youtube_url)")
-        .eq("season_year", seasonYear).eq("event_code", eventCode);
       if (publishedError) throw new Error("Could not load published matches: " + publishedError.message);
       const eventWithVideo = {
         ...event,
@@ -357,18 +366,7 @@ Deno.serve(async (req: Request) => {
         youtubeVerified: Boolean(primaryRecording || storedEvent?.youtube_verified),
       };
 
-      const levels = ["qual", "playoff"];
-      const matchesForEvent: FirstRecord[] = [];
-      for (const level of levels) {
-        // Fetch the full event schedule/results and filter locally below.
-        // FIRST's teamNumber-filtered playoff response can omit bracket matches
-        // (for example, a team's second upper-bracket match).
-        const [schedulePayload, resultPayload] = await Promise.all([
-          firstGet(`${seasonYear}/schedule/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
-          firstGet(`${seasonYear}/matches/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
-        ]);
-        matchesForEvent.push(...mergeScheduleAndResults(schedulePayload, resultPayload, level));
-      }
+      const matchesForEvent = matchGroups.flat();
       const matches = matchesForEvent.map(match => {
         const normalized = normalizeMatch(match);
         const level = normalized.tournamentLevel.toLowerCase();
@@ -397,8 +395,15 @@ Deno.serve(async (req: Request) => {
         .sort((a, b) => a.tournamentLevel.toLowerCase() === b.tournamentLevel.toLowerCase()
           ? a.firstSeries - b.firstSeries || a.matchNumber - b.matchNumber
           : a.tournamentLevel.toLowerCase() === "playoff" ? 1 : -1);
-      enrichedEvents.push({ event: eventWithVideo, matches });
+      console.log("match_history_event", { eventCode, elapsedMs: Math.round(performance.now() - eventStart) });
+      return { event: eventWithVideo, matches };
+      }));
+      enrichedEvents.push(...batch);
     }
+    if (discoveryJobs.length) EdgeRuntime.waitUntil((async () => {
+      for (const job of discoveryJobs) await job();
+    })().catch(error => console.error("Background video discovery failed", error)));
+    console.log("match_history_complete", { teamNumber, events: enrichedEvents.length, elapsedMs: Math.round(performance.now() - requestStart) });
 
     return json({ success: true, season: seasonYear, teamNumber, events: enrichedEvents });
   } catch (error) {
