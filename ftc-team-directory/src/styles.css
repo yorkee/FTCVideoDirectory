@@ -1101,3 +1101,18 @@ section[aria-labelledby="how-it-works"] .feature-strip {
 @media (max-width: 480px) {
   section[aria-labelledby="how-it-works"] { padding-inline: 14px; }
 }
+
+/* Infinity Tech header branding */
+.topbar { height: auto; min-height: 100px; padding-block: 12px; gap: 16px; flex-wrap: wrap; }
+.brand { gap: 16px; min-width: 0; }
+.brand-home { display: flex; flex: 0 0 auto; align-items: center; }
+.brand-logo { display: block; width: 128px; height: auto; }
+.brand-title { color: inherit; text-decoration: none; }
+.brand-affiliation { color: #fff; font: 500 14px "Montserrat", sans-serif; letter-spacing: normal; text-decoration: underline; text-underline-offset: 3px; }
+.brand-home:focus-visible, .brand-title:focus-visible, .brand-affiliation:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+@media (max-width: 600px) {
+  .topbar { min-height: 84px; gap: 10px; padding-inline: 14px; }
+  .brand { gap: 10px; }
+  .brand-logo { width: 90px; }
+  .brand-affiliation { font-size: 12px; }
+}
