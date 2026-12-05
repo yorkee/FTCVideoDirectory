@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Bot, ChevronRight, CircleHelp, Compass, Database, ExternalLink, Film, Search, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Compass, Database, ExternalLink, Film, Search, Sparkles, X } from 'lucide-react';
 import { hasSupabaseConfig, supabase } from './lib/supabase';
 import { demoTeams } from './data/demoTeams';
 import type { Team } from './types';
@@ -64,7 +64,7 @@ export default function App() {
   const clear = () => { setQuery(''); setSelectedTeam(null); };
   return <div className="app-shell">
     <header className="topbar">
-      <a className="brand" href="/"><span className="brand-mark"><Bot size={22} /></span><span className="brand-copy"><strong>FTC DIRECTORY</strong><small>THE COMPETITION VIDEO INDEX</small></span></a>
+      <div className="brand"><a href="/" className="brand-home" aria-label="FTC Directory home"><img className="brand-logo" src={`${import.meta.env.BASE_URL}images/infinity-tech-white.svg`} alt="Infinity Tech" /></a><div className="brand-copy"><a className="brand-title" href="/"><strong>FTC DIRECTORY</strong></a><small>THE COMPETITION VIDEO INDEX</small><a className="brand-affiliation" href="?team_number=13684">Affiliated with Infinity Tech #13684</a></div></div>
       <div className="topbar-right"><span className="season-pill"><i />2026–27 SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
     </header>
     <main>
