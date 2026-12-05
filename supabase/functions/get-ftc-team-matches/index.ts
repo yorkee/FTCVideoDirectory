@@ -257,25 +257,48 @@ Deno.serve(async (req: Request) => {
 
     const authorization = `Basic ${btoa(`${username}:${token}`)}`;
     const headers = { Authorization: authorization, Accept: "application/json" };
-    const eventPayload = await firstGet(`${seasonYear}/events?teamNumber=${teamNumber}`, headers);
-    if (!Array.isArray(eventPayload.events)) throw new Error("FIRST returned an unexpected events response.");
+    const refreshJobs: Array<() => Promise<void>> = [];
+    const hour = 3600000;
+    async function cached(kind: "team_events" | "event_matches", key: string, ttl: number, load: () => Promise<FirstRecord[]>): Promise<{ payload: FirstRecord[]; hit: boolean }> {
+      const { data, error } = await supabase.from("ftc_first_cache").select("payload,fetched_at")
+        .eq("season_year", seasonYear).eq("cache_kind", kind).eq("cache_key", key).maybeSingle();
+      if (error) console.error("first_cache_read", error.message);
+      const refresh = async () => {
+        const payload = await load();
+        const { error: writeError } = await supabase.from("ftc_first_cache").upsert({
+          season_year: seasonYear, cache_kind: kind, cache_key: key, payload, fetched_at: new Date().toISOString()
+        }, { onConflict: "season_year,cache_kind,cache_key" });
+        if (writeError) console.error("first_cache_write", writeError.message);
+        return payload;
+      };
+      if (Array.isArray(data?.payload)) {
+        const stale = Date.now() - Date.parse(data.fetched_at) >= ttl;
+        if (stale) refreshJobs.push(async () => { await refresh(); });
+        console.log("first_cache", { kind, key, status: stale ? "stale" : "hit" });
+        return { payload: data.payload as FirstRecord[], hit: true };
+      }
+      console.log("first_cache", { kind, key, status: "miss" });
+      return { payload: await refresh(), hit: false };
+    }
+    async function loadTeamEvents(): Promise<FirstRecord[]> {
+      const response = await firstGet(`${seasonYear}/events?teamNumber=${teamNumber}`, headers);
+      if (!Array.isArray(response.events)) throw new Error("FIRST returned an unexpected events response.");
+      const rows = (response.events as FirstRecord[]).map(event => toEventRow(event, seasonYear)).filter((event): event is EventRow => Boolean(event));
+      if (rows.length) {
+        const { error } = await supabase.from("ftc_events").upsert(rows, { onConflict: "season_year,event_code" });
+        if (error) throw error;
+        const { error: mappingError } = await supabase.from("ftc_team_events").upsert(rows.map(row => ({ team_number: teamNumber, season_year: seasonYear, event_code: row.event_code })), { onConflict: "team_number,season_year,event_code", ignoreDuplicates: true });
+        if (mappingError) throw mappingError;
+      }
+      return response.events;
+    }
+    const teamCache = await cached("team_events", String(teamNumber), hour, loadTeamEvents);
+    const eventPayload = { events: teamCache.payload };
 
     console.log("match_history_first_events", { teamNumber, elapsedMs: Math.round(performance.now() - requestStart) });
     const eventRows = (eventPayload.events as FirstRecord[])
       .map(event => toEventRow(event, seasonYear))
       .filter((event): event is EventRow => Boolean(event));
-
-    if (eventRows.length) {
-      const { error: eventUpsertError } = await supabase.from("ftc_events").upsert(eventRows, { onConflict: "season_year,event_code" });
-      if (eventUpsertError) throw new Error(`Could not save FIRST events: ${eventUpsertError.message}`);
-
-      const mappings = eventRows.map(event => ({ team_number: teamNumber, season_year: seasonYear, event_code: event.event_code }));
-      const { error: mappingError } = await supabase.from("ftc_team_events").upsert(mappings, {
-        onConflict: "team_number,season_year,event_code",
-        ignoreDuplicates: true,
-      });
-      if (mappingError) throw new Error(`Could not save team/event relationships: ${mappingError.message}`);
-    }
 
     const youtubeApiKey = Deno.env.get("YOUTUBE_API_KEY");
     const eventCodes = [...new Set(eventRows.map(row => row.event_code))];
@@ -347,13 +370,22 @@ Deno.serve(async (req: Request) => {
         supabase.from("ftc_matches")
         .select("match_phase,match_number,first_series,ftc_match_teams(team_number,alliance,station),ftc_match_videos(youtube_video_id,start_seconds,youtube_url)")
         .eq("season_year", seasonYear).eq("event_code", eventCode),
-        Promise.all(["qual", "playoff"].map(async level => {
+        cached("event_matches", eventCode, (() => {
+          const now = Date.now();
+          const start = Date.parse(String(event.dateStart ?? "").slice(0, 10) + "T00:00:00Z");
+          const end = Date.parse(String(event.dateEnd ?? "").slice(0, 10) + "T00:00:00Z") + 36 * hour;
+          if (!Number.isFinite(start) || !Number.isFinite(end)) return hour;
+          if (now < start - 12 * hour) return 6 * hour;
+          if (now <= end) return 5 * 60000;
+          return now - end < 7 * 24 * hour ? hour : 7 * 24 * hour;
+        })(), async () => (await Promise.all(["qual", "playoff"].map(async level => {
           const [schedulePayload, resultPayload] = await Promise.all([
             firstGet(`${seasonYear}/schedule/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
             firstGet(`${seasonYear}/matches/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
           ]);
+          if (!Array.isArray(schedulePayload.schedule) || !Array.isArray(resultPayload.matches)) throw new Error("Unexpected FIRST match response");
           return mergeScheduleAndResults(schedulePayload, resultPayload, level);
-        })),
+        }))).flat()),
       ]);
       const { data: recordings, error: recordingsError } = recordingResponse;
       const { data: published, error: publishedError } = publishedResponse;
@@ -366,7 +398,7 @@ Deno.serve(async (req: Request) => {
         youtubeVerified: Boolean(primaryRecording || storedEvent?.youtube_verified),
       };
 
-      const matchesForEvent = matchGroups.flat();
+      const matchesForEvent = matchGroups.payload;
       const matches = matchesForEvent.map(match => {
         const normalized = normalizeMatch(match);
         const level = normalized.tournamentLevel.toLowerCase();
@@ -400,6 +432,11 @@ Deno.serve(async (req: Request) => {
       }));
       enrichedEvents.push(...batch);
     }
+    if (refreshJobs.length) EdgeRuntime.waitUntil((async () => {
+      for (const job of refreshJobs) {
+        try { await job(); } catch (error) { console.error("first_cache_refresh_failed", error); }
+      }
+    })());
     if (discoveryJobs.length) EdgeRuntime.waitUntil((async () => {
       for (const job of discoveryJobs) await job();
     })().catch(error => console.error("Background video discovery failed", error)));
