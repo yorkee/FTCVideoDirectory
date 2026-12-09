@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import EventCard from './components/events/EventCard';
 import EventDetailsModal from './components/events/EventDetailsModal';
 import type { EventRow } from './components/events/types';
@@ -11,16 +11,23 @@ export default function EventSearch({query, season, exactCode}: {query: string; 
   const [error,setError] = useState('');
   const [page,setPage] = useState(0);
   const [retry,setRetry] = useState(0);
+  const previousQuery = useRef(query);
+  const initialDirectQuery = useRef(Boolean(new URLSearchParams(window.location.search).get('event_code') || new URLSearchParams(window.location.search).get('event_search')));
   useEffect(() => {setPage(0); setSelected(null);},[query,season]);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    const changedQuery = previousQuery.current !== query;
+    previousQuery.current = query;
+    const delay = initialDirectQuery.current || !changedQuery ? 0 : 300;
+    initialDirectQuery.current = false;
     setRows([]); setError(''); setSelected(null);
     if (!query.trim()) {setLoading(false); return;}
     setLoading(true);
     const timer = window.setTimeout(async () => {
       try {
         if (!supabase) throw new Error('Connect Supabase to search live events.');
-        const {data,error} = await supabase.rpc('search_ftc_events',{p_query:query.trim(),p_season_year:season,p_limit:31,p_offset:page*30});
+        const {data,error} = await supabase.rpc('search_ftc_events',{p_query:query.trim(),p_season_year:season,p_limit:31,p_offset:page*30}).abortSignal(controller.signal);
         if(error) throw new Error(error.message);
         if(!active) return;
         const matches = (data ?? []) as EventRow[];
@@ -28,8 +35,8 @@ export default function EventSearch({query, season, exactCode}: {query: string; 
         if(exactCode && page===0) setSelected(matches.find(e=>e.event_code.toLowerCase()===query.trim().toLowerCase()) ?? null);
       } catch(e) {if(active) setError(e instanceof Error ? e.message : 'Event search failed.');}
       finally {if(active) setLoading(false);}
-    },250);
-    return () => {active=false; window.clearTimeout(timer);};
+    },delay);
+    return () => {active=false; controller.abort(); window.clearTimeout(timer);};
   },[query,season,page,retry,exactCode]);
   function renderResults() {
     if (!query.trim()) return <div className="start-state">Search by event code, name, city, state or venue.</div>;
