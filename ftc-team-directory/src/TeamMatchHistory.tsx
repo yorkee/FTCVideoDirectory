@@ -66,6 +66,8 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
   const [history, setHistory] = useState<HistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshWarning, setRefreshWarning] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<Record<string, string>>({});
   async function copyVideo(url: string) {
     try { await navigator.clipboard.writeText(url); setCopyFeedback(prev => ({ ...prev, [url]: 'Copied!' })); }
@@ -163,49 +165,83 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     setError('');
     const controller = new AbortController();
     controllersRef.current.add(controller);
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke('get-ftc-team-matches', {
-        body: { teamNumber: team.team_number, seasonYear: team.season_year, mode: 'events' },
+    setRefreshing(true);
+    setRefreshWarning('');
+    const client = supabase;
+    const scheduled = new Set<string>();
+    const queue: string[] = [];
+    let workers = 0;
+    let visible = false;
+    let officialReceived = false;
+    function pump() {
+      while (workers < 4 && queue.length && version === versionRef.current) {
+        const code = queue.shift()!;
+        workers++;
+        void loadEvent(code, version).finally(() => { workers--; pump(); });
+      }
+    }
+    function apply(result: HistoryResponse, official: boolean) {
+      if (version !== versionRef.current) return;
+      if (!official && officialReceived) return;
+      if (official) officialReceived = true;
+      if (!result.events.length && !official) return;
+      visible = visible || result.events.length > 0;
+      setHistory(prev => {
+        const merged = new Map((prev?.events ?? []).map(item => [text(item.event.code), item]));
+        for (const item of result.events) {
+          const code = text(item.event.code);
+          const old = merged.get(code);
+          merged.set(code, old ? {
+            ...item, event: {...old.event, ...item.event},
+            matches: loadedRef.current.has(code) ? old.matches : item.matches,
+            hasMatchVideos: loadedRef.current.has(code) ? old.hasMatchVideos : item.hasMatchVideos,
+          } : item);
+        }
+        return {...result, events: [...merged.values()]};
+      });
+      setLoading(false);
+      for (const item of result.events) {
+        const code = text(item.event.code);
+        if (!code) continue;
+        if (item.hasMatchVideos === undefined) {
+          loadedRef.current.add(code);
+          setExpanded(prev => Object.prototype.hasOwnProperty.call(prev, code) ? prev :
+            {...prev, [code]: item.matches.some(match => (match.videos?.length ?? 0) > 0)});
+        } else if (item.hasMatchVideos && !scheduled.has(code) && !loadedRef.current.has(code)) {
+          scheduled.add(code);
+          queue.push(code);
+          setEventLoading(prev => ({...prev, [code]: true}));
+        }
+      }
+      pump();
+    }
+    async function fetchList(mode: 'known-events' | 'events') {
+      const {data, error: invokeError} = await client!.functions.invoke('get-ftc-team-matches', {
+        body: {teamNumber: team.team_number, seasonYear: team.season_year, mode},
         signal: controller.signal,
       });
       if (invokeError) throw invokeError;
       const result = data as HistoryResponse;
-      if (!result?.success) throw new Error(result?.error || 'FIRST event history could not be loaded.');
-      if (version !== versionRef.current) return;
-      setHistory(result);
-
-      // Gracefully handle an older deployed Edge Function until the new version ships.
-      if (result.events.some(item => item.hasMatchVideos === undefined)) {
-        const initialExpansion: Record<string, boolean> = {};
-        for (const item of result.events) {
-          const code = text(item.event.code);
-          if (!code) continue;
-          loadedRef.current.add(code);
-          initialExpansion[code] = item.matches.some(match => (match.videos?.length ?? 0) > 0);
-        }
-        setExpanded(initialExpansion);
-        return;
-      }
-
-      const withVideos = result.events.filter(item => item.hasMatchVideos === true);
-      setEventLoading(Object.fromEntries(withVideos.map(item => [text(item.event.code), true])));
-      let nextIndex = 0;
-      // Four concurrent event requests, with each event appearing as soon as it finishes.
-      void Promise.all(Array.from({ length: Math.min(4, withVideos.length) }, async () => {
-        while (version === versionRef.current) {
-          const index = nextIndex++;
-          if (index >= withVideos.length) return;
-          const code = text(withVideos[index].event.code);
-          if (code) await loadEvent(code, version);
-        }
-      }));
-    } catch (e) {
-      if (version === versionRef.current && !controller.signal.aborted) {
-        setError(e instanceof Error ? e.message : 'Match history could not be loaded. Please try again.');
-      }
-    } finally {
-      controllersRef.current.delete(controller);
-      if (version === versionRef.current) setLoading(false);
+      if (!result?.success) throw new Error(result?.error || 'Competition history could not be loaded.');
+      return result;
+    }
+    const known = fetchList('known-events').then(result => {
+      // Older deployed functions return full history for unknown modes.
+      if (result.events.some(item => item.hasMatchVideos === undefined)) return;
+      apply(result, false);
+    });
+    const official = fetchList('events').then(result => apply(result, true));
+    const [knownResult, officialResult] = await Promise.allSettled([known, official]);
+    controllersRef.current.delete(controller);
+    if (version !== versionRef.current) return;
+    setRefreshing(false);
+    setLoading(false);
+    if (officialResult.status === 'rejected') {
+      const message = 'FIRST refresh failed. Please try again.';
+      if (visible) setRefreshWarning(message + ' Showing known competitions.');
+      else setError(message);
+    } else if (knownResult.status === 'rejected') {
+      console.warn('Known competitions lookup failed; using FIRST results.');
     }
   }
 
@@ -225,6 +261,8 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
       <div><strong>Season match history</strong><small>{events.length} event{events.length === 1 ? '': 's'} · {matchesCount} match{matchesCount === 1 ? '' : 'es'} loaded</small></div>
       <button className="match-refresh" onClick={() => void loadHistory()} aria-label="Refresh match history"><RefreshCw size={14} /></button>
     </div>
+    {refreshing && <p role="status"><span className="spinner" style={{display: "inline-block", width: 14, height: 14, borderWidth: 2}} /> Refreshing competitions from FIRST…</p>}
+    {refreshWarning && <p role="status">{refreshWarning}</p>}
     {!events.length ? <div className="match-history-empty">FIRST has not published event or match data for this team and season yet.</div> :
       events.map((item) => {
         const { event, matches } = item;
