@@ -229,7 +229,9 @@ async function discoverYoutubeUrl(event: EventRow, apiKey: string): Promise<stri
 
 Deno.serve(async (req: Request) => {
   const requestStart = performance.now();
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response("ok", {
+    headers: { ...corsHeaders, "Access-Control-Max-Age": "86400" },
+  });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed." }, 405);
 
   try {
