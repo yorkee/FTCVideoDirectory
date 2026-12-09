@@ -249,7 +249,7 @@ Deno.serve(async (req: Request) => {
     const teamNumber = Number(body.teamNumber);
     const seasonYear = Number(body.seasonYear);
     // Older clients can still request the complete history without specifying a mode.
-    const mode = body.mode === "events" || body.mode === "event" ? body.mode : "all";
+    const mode = body.mode === "known-events" || body.mode === "events" || body.mode === "event" ? body.mode : "all";
     if (!Number.isInteger(teamNumber) || teamNumber < 1 || teamNumber > 99999) {
       return json({ success: false, error: "Enter a valid FTC team number." }, 400);
     }
@@ -260,6 +260,27 @@ Deno.serve(async (req: Request) => {
     const authorization = `Basic ${btoa(`${username}:${token}`)}`;
     const headers = { Authorization: authorization, Accept: "application/json" };
     let sourceEvents: FirstRecord[];
+    if (mode === "known-events") {
+      const [mapped, indexed] = await Promise.all([
+        supabase.from("ftc_team_events").select("event_code").eq("season_year", seasonYear).eq("team_number", teamNumber),
+        supabase.from("ftc_matches").select("event_code,ftc_match_teams!inner(),ftc_match_videos(id)")
+          .eq("season_year", seasonYear).eq("ftc_match_teams.team_number", teamNumber),
+      ]);
+      if (mapped.error) throw mapped.error;
+      if (indexed.error) throw indexed.error;
+      const codes = [...new Set([...(mapped.data ?? []).map(r => r.event_code), ...(indexed.data ?? []).map(r => r.event_code)])];
+      const videos = new Set((indexed.data ?? []).filter(r => r.ftc_match_videos.length > 0).map(r => r.event_code));
+      const stored = codes.length ? await supabase.from("ftc_events")
+        .select("event_code,event_name,date_start,date_end,venue,city,state_prov,country,official_livestream_url,youtube_url,youtube_verified")
+        .eq("season_year", seasonYear).in("event_code", codes).order("date_start").order("event_code") : {data: [], error: null};
+      if (stored.error) throw stored.error;
+      return json({success: true, season: seasonYear, teamNumber, events: (stored.data ?? []).map(row => ({
+        event: {code: row.event_code, name: row.event_name, dateStart: row.date_start, dateEnd: row.date_end,
+          venue: row.venue, city: row.city, stateprov: row.state_prov, country: row.country,
+          liveStreamUrl: row.official_livestream_url, youtubeUrl: row.youtube_url, youtubeVerified: row.youtube_verified},
+        matches: [], hasMatchVideos: videos.has(row.event_code),
+      }))});
+    }
     if (mode === "event") {
       const eventCode = text(body.eventCode);
       if (!eventCode || !/^[a-z0-9_-]{1,40}$/i.test(eventCode)) {
@@ -274,7 +295,14 @@ Deno.serve(async (req: Request) => {
       ]);
       if (relationship.error) throw relationship.error;
       if (stored.error) throw stored.error;
-      if (!relationship.data || !stored.data) return json({ success: false, error: "Team event not found." }, 404);
+      if (!stored.data) return json({ success: false, error: "Team event not found." }, 404);
+      if (!relationship.data) {
+        const indexed = await supabase.from("ftc_matches").select("id,ftc_match_teams!inner()")
+          .eq("season_year", seasonYear).eq("event_code", eventCode)
+          .eq("ftc_match_teams.team_number", teamNumber).limit(1);
+        if (indexed.error) throw indexed.error;
+        if (!indexed.data?.length) return json({ success: false, error: "Team event not found." }, 404);
+      }
       const row = stored.data;
       sourceEvents = [{ code: row.event_code, name: row.event_name, dateStart: row.date_start,
         dateEnd: row.date_end, venue: row.venue, city: row.city, stateprov: row.state_prov,
