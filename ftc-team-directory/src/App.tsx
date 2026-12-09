@@ -9,7 +9,45 @@ import TeamMatchHistory from './TeamMatchHistory';
 const seasonYear = 2026;
 const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
+const MOBILE_BREAKPOINT = '(max-width: 760px)';
+const MOBILE_VISIT_KEY = 'ftc-directory-mobile-visit-count';
+const MOBILE_SESSION_KEY = 'ftc-directory-mobile-session-counted';
+
+function isMobileView() {
+  return window.matchMedia(MOBILE_BREAKPOINT).matches;
+}
+
+function getMobileVisitCount() {
+  if (!isMobileView()) return 0;
+  try {
+    const stored = Number(window.localStorage.getItem(MOBILE_VISIT_KEY));
+    const previousCount = Number.isFinite(stored) ? Math.min(4, Math.max(0, stored)) : 0;
+    if (window.sessionStorage.getItem(MOBILE_SESSION_KEY) === '1') return previousCount;
+    const count = Math.min(4, previousCount + 1);
+    window.localStorage.setItem(MOBILE_VISIT_KEY, String(count));
+    window.sessionStorage.setItem(MOBILE_SESSION_KEY, '1');
+    return count;
+  } catch {
+    // Storage may be disabled: leave onboarding visible rather than breaking search.
+    return 1;
+  }
+}
+
+
 export default function App() {
+  const [mobileVisits] = useState(getMobileVisitCount);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(() => !isMobileView() || getMobileVisitCount() <= 3);
+  const [isMobile, setIsMobile] = useState(isMobileView);
+  useEffect(() => {
+    const media = window.matchMedia(MOBILE_BREAKPOINT);
+    const handleChange = () => {
+      setIsMobile(media.matches);
+      if (!media.matches) setHowItWorksOpen(true);
+      else if (mobileVisits > 3) setHowItWorksOpen(false);
+    };
+    media.addEventListener('change', handleChange);
+    return () => media.removeEventListener('change', handleChange);
+  }, [mobileVisits]);
   const [mode, setMode] = useState<'teams'|'events'>(() => {const p=new URLSearchParams(window.location.search);return p.has('event_code')||p.has('event_search')?'events':'teams';});
   const [eventQuery,setEventQuery] = useState(()=>{const p=new URLSearchParams(window.location.search);return p.get('event_code') ?? p.get('event_search') ?? '';});
   const [exactCode,setExactCode] = useState(()=>new URLSearchParams(window.location.search).has('event_code'));
@@ -84,8 +122,15 @@ export default function App() {
       <div className="topbar-right"><span className="season-pill"><i />2026–27 SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
     </header>
     <main>
-      <section aria-labelledby="how-it-works"><h2 id="how-it-works" style={{ fontSize: '0.8rem', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.5rem 0 0.75rem' }}>How it works</h2><div className="feature-strip"><div className="feature"><span className="feature-icon"><Search size={18} /></span><div><strong>1. Scan</strong><small>Read livestream scoreboards using OCR</small></div></div><div className="feature"><span className="feature-icon"><Database size={18} /></span><div><strong>2. Match</strong><small>Match official FTC competition data</small></div></div><div className="feature"><span className="feature-icon"><Film size={18} /></span><div><strong>3. Watch</strong><small>Jump directly to individual matches</small></div></div></div></section>
-      <section className="hero compact-search"><div className="search-panel"><p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p><div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “11115” or “RoboLions”" onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }} aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across the current season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
+      <section aria-labelledby="how-it-works">
+        <h2 id="how-it-works" className="how-it-works-heading">
+          <button type="button" className="how-it-works-toggle" aria-expanded={!isMobile || howItWorksOpen} aria-controls="how-it-works-content" onClick={() => setHowItWorksOpen(open => !open)}>
+            How it works <ChevronRight className={(!isMobile || howItWorksOpen) ? 'how-it-works-chevron open' : 'how-it-works-chevron'} size={16} />
+          </button>
+        </h2>
+        {(!isMobile || howItWorksOpen) && <div id="how-it-works-content"><div className="feature-strip"><div className="feature"><span className="feature-icon"><Search size={18} /></span><div><strong>1. Scan</strong><small>Read livestream scoreboards using OCR</small></div></div><div className="feature"><span className="feature-icon"><Database size={18} /></span><div><strong>2. Match</strong><small>Match official FTC competition data</small></div></div><div className="feature"><span className="feature-icon"><Film size={18} /></span><div><strong>3. Watch</strong><small>Jump directly to individual matches</small></div></div></div></div>}
+      </section>
+      <section className="hero compact-search"><div className="search-panel">{(!isMobile || mobileVisits <= 3) && <p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p>}<div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “11115” or “RoboLions”" onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }} aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across the current season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
       </section>
       {mode==='events' ? <EventSearch query={eventQuery} season={eventSeason} exactCode={exactCode}/> : <section className="content-section"><div className="section-heading"><div><div className="eyebrow dark"><b />TEAM EXPLORER</div><h2>{heading}</h2></div>{term && <span className="result-count">{loading ? 'SEARCHING…' : `${teams.length} MATCH${teams.length === 1 ? '' : 'ES'}`}</span>}</div>
         {!term ? <div className="start-state"><div className="start-icon"><Compass size={25} /></div><div><strong>Your next match starts here.</strong><p>Enter a team name or number above to explore the directory.</p></div><div className="start-decoration">FTC<span>✳</span></div></div>
