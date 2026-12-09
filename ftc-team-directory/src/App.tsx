@@ -36,8 +36,8 @@ function getMobileVisitCount() {
 
 export default function App() {
   const [mobileVisits] = useState(getMobileVisitCount);
-  const [howItWorksOpen, setHowItWorksOpen] = useState(() => !isMobileView() || getMobileVisitCount() <= 3);
   const [isMobile, setIsMobile] = useState(isMobileView);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(() => !isMobileView() || mobileVisits <= 3);
   useEffect(() => {
     const media = window.matchMedia(MOBILE_BREAKPOINT);
     const handleChange = () => {
