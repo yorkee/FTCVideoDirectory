@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronRight, CircleHelp, Compass, Database, ExternalLink, Film, Search, Sparkles, X } from 'lucide-react';
 import { hasSupabaseConfig, supabase } from './lib/supabase';
 import { demoTeams } from './data/demoTeams';
@@ -22,20 +22,31 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
+  const [searchTrigger, setSearchTrigger] = useState(0);
+  const immediateSearchRef = useRef(new URLSearchParams(window.location.search).has('team_number') || new URLSearchParams(window.location.search).has('team_name'));
+  const submitSearch = () => { immediateSearchRef.current = true; setSearchTrigger(n => n + 1); };
   const term = query.trim();
   const isNumber = /^\d+$/.test(term);
 
   useEffect(() => {
     if (mode !== 'teams') return;
     if (!term) { setTeams([]); setError(''); setLoading(false); return; }
+    let active = true;
+    const controller = new AbortController();
+    const delay = immediateSearchRef.current ? 0 : 300;
+    immediateSearchRef.current = false;
     const timer = window.setTimeout(async () => {
-      setLoading(true); setError('');
+      if (!active) return;
+      setLoading(true);
+      setError('');
       try {
         if (hasSupabaseConfig && supabase) {
+          // Filter and limit in PostgreSQL: never download the entire team directory.
           let request = supabase.from('ftc_teams').select('team_number, team_name, season_year').eq('season_year', seasonYear).limit(30);
           request = isNumber ? request.eq('team_number', Number(term)) : request.ilike('team_name', `%${term}%`);
-          const { data, error: queryError } = await request.order('team_number', { ascending: true });
+          const { data, error: queryError } = await request.order('team_number', { ascending: true }).abortSignal(controller.signal);
           if (queryError) throw queryError;
+          if (!active) return;
           const matches = (data ?? []) as Team[];
           setTeams(matches);
           const exactMatch = matches.length === 1 && (
@@ -46,6 +57,7 @@ export default function App() {
           setSelectedTeam(exactMatch ? matches[0] : null);
         } else if (demoMode) {
           const matches = demoTeams.filter(team => isNumber ? String(team.team_number).includes(term) : (team.team_name ?? '').toLowerCase().includes(term.toLowerCase()));
+          if (!active) return;
           setTeams(matches);
           const exactMatch = matches.length === 1 && (
             isNumber
@@ -53,12 +65,16 @@ export default function App() {
               : (matches[0].team_name ?? '').trim().toLowerCase() === term.toLowerCase()
           );
           setSelectedTeam(exactMatch ? matches[0] : null);
-        } else setTeams([]);
-      } catch (e) { setTeams([]); setError(e instanceof Error ? e.message : 'Search failed. Please try again.'); }
-      finally { setLoading(false); }
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [term, isNumber, mode]);
+        } else if (active) setTeams([]);
+      } catch (e) {
+        if (active && !controller.signal.aborted) {
+          setTeams([]);
+          setError(e instanceof Error ? e.message : 'Search failed. Please try again.');
+        }
+      } finally { if (active) setLoading(false); }
+    }, delay);
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [term, isNumber, mode, searchTrigger]);
 
   const heading = useMemo(() => !term ? 'Find your team.' : isNumber ? `Team number ${term}` : `Results for “${term}”`, [term, isNumber]);
   const clear = () => { setQuery(''); setSelectedTeam(null); };
@@ -69,12 +85,12 @@ export default function App() {
     </header>
     <main>
       <section aria-labelledby="how-it-works"><h2 id="how-it-works" style={{ fontSize: '0.8rem', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.5rem 0 0.75rem' }}>How it works</h2><div className="feature-strip"><div className="feature"><span className="feature-icon"><Search size={18} /></span><div><strong>1. Scan</strong><small>Read livestream scoreboards using OCR</small></div></div><div className="feature"><span className="feature-icon"><Database size={18} /></span><div><strong>2. Match</strong><small>Match official FTC competition data</small></div></div><div className="feature"><span className="feature-icon"><Film size={18} /></span><div><strong>3. Watch</strong><small>Jump directly to individual matches</small></div></div></div></section>
-      <section className="hero compact-search"><div className="search-panel"><p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p><div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “11115” or “RoboLions”" aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across the current season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
+      <section className="hero compact-search"><div className="search-panel"><p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p><div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “11115” or “RoboLions”" onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }} aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across the current season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
       </section>
       {mode==='events' ? <EventSearch query={eventQuery} season={eventSeason} exactCode={exactCode}/> : <section className="content-section"><div className="section-heading"><div><div className="eyebrow dark"><b />TEAM EXPLORER</div><h2>{heading}</h2></div>{term && <span className="result-count">{loading ? 'SEARCHING…' : `${teams.length} MATCH${teams.length === 1 ? '' : 'ES'}`}</span>}</div>
         {!term ? <div className="start-state"><div className="start-icon"><Compass size={25} /></div><div><strong>Your next match starts here.</strong><p>Enter a team name or number above to explore the directory.</p></div><div className="start-decoration">FTC<span>✳</span></div></div>
           : loading ? <div className="loading-state"><span className="spinner" />Searching teams…</div>
-            : error ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={25} /></div><h3>We couldn't complete that search.</h3><p>{error}</p><button className="text-button" onClick={() => setQuery(query)}>Try again <ArrowRight size={15} /></button></div>
+            : error ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={25} /></div><h3>We couldn't complete that search.</h3><p>{error}</p><button className="text-button" onClick={submitSearch}>Try again <ArrowRight size={15} /></button></div>
               : teams.length ? <>{demoMode && !hasSupabaseConfig && <div className="demo-banner">DEMO PREVIEW <span>Sample teams are illustrative, not live FIRST records.</span></div>}<div className="team-grid">{teams.map(team => <button className="team-card" key={team.team_number} onClick={() => setSelectedTeam(team)}><div className="card-top"><span className="team-number">#{team.team_number}</span><span className="card-arrow"><ArrowRight size={16} /></span></div>
                 <div className="team-identity">
                   <h3>#{team.team_number}</h3>
