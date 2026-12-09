@@ -229,7 +229,9 @@ async function discoverYoutubeUrl(event: EventRow, apiKey: string): Promise<stri
 
 Deno.serve(async (req: Request) => {
   const requestStart = performance.now();
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response("ok", {
+    headers: { ...corsHeaders, "Access-Control-Max-Age": "86400" },
+  });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed." }, 405);
 
   try {
@@ -248,6 +250,8 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const teamNumber = Number(body.teamNumber);
     const seasonYear = Number(body.seasonYear);
+    // Older clients can still request the complete history without specifying a mode.
+    const mode = body.mode === "known-events" || body.mode === "events" || body.mode === "event" ? body.mode : "all";
     if (!Number.isInteger(teamNumber) || teamNumber < 1 || teamNumber > 99999) {
       return json({ success: false, error: "Enter a valid FTC team number." }, 400);
     }
@@ -257,15 +261,66 @@ Deno.serve(async (req: Request) => {
 
     const authorization = `Basic ${btoa(`${username}:${token}`)}`;
     const headers = { Authorization: authorization, Accept: "application/json" };
-    const eventPayload = await firstGet(`${seasonYear}/events?teamNumber=${teamNumber}`, headers);
-    if (!Array.isArray(eventPayload.events)) throw new Error("FIRST returned an unexpected events response.");
+    let sourceEvents: FirstRecord[];
+    if (mode === "known-events") {
+      const [mapped, indexed] = await Promise.all([
+        supabase.from("ftc_team_events").select("event_code").eq("season_year", seasonYear).eq("team_number", teamNumber),
+        supabase.from("ftc_matches").select("event_code,ftc_match_teams!inner(),ftc_match_videos(id)")
+          .eq("season_year", seasonYear).eq("ftc_match_teams.team_number", teamNumber),
+      ]);
+      if (mapped.error) throw mapped.error;
+      if (indexed.error) throw indexed.error;
+      const codes = [...new Set([...(mapped.data ?? []).map(r => r.event_code), ...(indexed.data ?? []).map(r => r.event_code)])];
+      const videos = new Set((indexed.data ?? []).filter(r => r.ftc_match_videos.length > 0).map(r => r.event_code));
+      const stored = codes.length ? await supabase.from("ftc_events")
+        .select("event_code,event_name,date_start,date_end,venue,city,state_prov,country,official_livestream_url,youtube_url,youtube_verified")
+        .eq("season_year", seasonYear).in("event_code", codes).order("date_start").order("event_code") : {data: [], error: null};
+      if (stored.error) throw stored.error;
+      return json({success: true, season: seasonYear, teamNumber, events: (stored.data ?? []).map(row => ({
+        event: {code: row.event_code, name: row.event_name, dateStart: row.date_start, dateEnd: row.date_end,
+          venue: row.venue, city: row.city, stateprov: row.state_prov, country: row.country,
+          liveStreamUrl: row.official_livestream_url, youtubeUrl: row.youtube_url, youtubeVerified: row.youtube_verified},
+        matches: [], hasMatchVideos: videos.has(row.event_code),
+      }))});
+    }
+    if (mode === "event") {
+      const eventCode = text(body.eventCode);
+      if (!eventCode || !/^[a-z0-9_-]{1,40}$/i.test(eventCode)) {
+        return json({ success: false, error: "Enter a valid event code." }, 400);
+      }
+      // Never trust the client to assign an arbitrary event to a team.
+      const [relationship, stored] = await Promise.all([
+        supabase.from("ftc_team_events").select("event_code").eq("team_number", teamNumber)
+          .eq("season_year", seasonYear).eq("event_code", eventCode).maybeSingle(),
+        supabase.from("ftc_events").select("event_code,event_name,date_start,date_end,venue,city,state_prov,country,official_livestream_url")
+          .eq("season_year", seasonYear).eq("event_code", eventCode).maybeSingle(),
+      ]);
+      if (relationship.error) throw relationship.error;
+      if (stored.error) throw stored.error;
+      if (!stored.data) return json({ success: false, error: "Team event not found." }, 404);
+      if (!relationship.data) {
+        const indexed = await supabase.from("ftc_matches").select("id,ftc_match_teams!inner()")
+          .eq("season_year", seasonYear).eq("event_code", eventCode)
+          .eq("ftc_match_teams.team_number", teamNumber).limit(1);
+        if (indexed.error) throw indexed.error;
+        if (!indexed.data?.length) return json({ success: false, error: "Team event not found." }, 404);
+      }
+      const row = stored.data;
+      sourceEvents = [{ code: row.event_code, name: row.event_name, dateStart: row.date_start,
+        dateEnd: row.date_end, venue: row.venue, city: row.city, stateprov: row.state_prov,
+        country: row.country, liveStreamUrl: row.official_livestream_url }];
+    } else {
+      const eventPayload = await firstGet(`${seasonYear}/events?teamNumber=${teamNumber}`, headers);
+      if (!Array.isArray(eventPayload.events)) throw new Error("FIRST returned an unexpected events response.");
+      sourceEvents = eventPayload.events as FirstRecord[];
+    }
 
-    console.log("match_history_first_events", { teamNumber, elapsedMs: Math.round(performance.now() - requestStart) });
-    const eventRows = (eventPayload.events as FirstRecord[])
+    console.log("match_history_first_events", { teamNumber, mode, elapsedMs: Math.round(performance.now() - requestStart) });
+    const eventRows = sourceEvents
       .map(event => toEventRow(event, seasonYear))
       .filter((event): event is EventRow => Boolean(event));
 
-    if (eventRows.length) {
+    if (eventRows.length && mode !== "event") {
       const { error: eventUpsertError } = await supabase.from("ftc_events").upsert(eventRows, { onConflict: "season_year,event_code" });
       if (eventUpsertError) throw new Error(`Could not save FIRST events: ${eventUpsertError.message}`);
 
@@ -277,6 +332,27 @@ Deno.serve(async (req: Request) => {
       if (mappingError) throw new Error(`Could not save team/event relationships: ${mappingError.message}`);
     }
 
+    if (mode === "events") {
+      const eventCodes = eventRows.map(row => row.event_code);
+      const videoEventCodes = new Set<string>();
+      if (eventCodes.length) {
+        // Lightweight existence check: only matches involving this team with a published video.
+        // Existing match/team/video indexes support these joins without new schema changes.
+        const { data: linked, error: linkedError } = await supabase.from("ftc_matches")
+          .select("event_code,ftc_match_teams!inner(),ftc_match_videos!inner()")
+          .eq("season_year", seasonYear)
+          .eq("ftc_match_teams.team_number", teamNumber)
+          .in("event_code", eventCodes)
+          .limit(1000);
+        if (linkedError) throw new Error("Could not check published video availability: " + linkedError.message);
+        for (const row of linked ?? []) videoEventCodes.add(row.event_code);
+      }
+      const availableEvents = sourceEvents.filter(event => eventRows.some(row => row.event_code === text(event.code)));
+      return json({ success: true, season: seasonYear, teamNumber, events: availableEvents.map(event => ({
+        event, matches: [], hasMatchVideos: videoEventCodes.has(String(event.code)),
+      })) });
+    }
+
     const youtubeApiKey = Deno.env.get("YOUTUBE_API_KEY");
     const eventCodes = [...new Set(eventRows.map(row => row.event_code))];
     const saved = eventCodes.length ? await supabase.from("ftc_events").select("event_code,youtube_url,youtube_verified,youtube_last_searched_at,event_name").eq("season_year", seasonYear).in("event_code", eventCodes) : { data: [], error: null };
@@ -286,7 +362,6 @@ Deno.serve(async (req: Request) => {
     const enrichedEvents = [];
 
     // Fetch the team's schedule/results and attach the persisted event record.
-    const sourceEvents = eventPayload.events as FirstRecord[];
     for (let offset = 0; offset < sourceEvents.length; offset += 2) {
       const batch = await Promise.all(sourceEvents.slice(offset, offset + 2).map(async event => {
       const eventStart = performance.now();

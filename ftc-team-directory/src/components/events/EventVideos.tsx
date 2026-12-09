@@ -22,25 +22,28 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
     const client = supabase;
     if (client) {
       const refresh = async () => {
-        const { data } = await client
-          .from('ftc_event_videos')
-          .select('youtube_url,recording_type')
-          .eq('season_year', event.season_year)
-          .eq('event_code', event.event_code);
-        if (active) setVideos(data ?? []);
-        const { data: stored } = await client
-          .from('ftc_events')
-          .select('official_livestream_url')
-          .eq('season_year', event.season_year)
-          .eq('event_code', event.event_code)
-          .maybeSingle();
-        if (active && stored?.official_livestream_url) {
-          setDiscoveredProvider(stored.official_livestream_url);
+        const [{ data }, { data: stored }] = await Promise.all([
+          client.from('ftc_event_videos')
+            .select('youtube_url,recording_type')
+            .eq('season_year', event.season_year)
+            .eq('event_code', event.event_code),
+          client.from('ftc_events')
+            .select('official_livestream_url')
+            .eq('season_year', event.season_year)
+            .eq('event_code', event.event_code)
+            .maybeSingle(),
+        ]);
+        if (active) {
+          setVideos(data ?? []);
+          if (stored?.official_livestream_url) setDiscoveredProvider(stored.official_livestream_url);
         }
+        return (data?.length ?? 0) > 0;
       };
       void (async () => {
-        await refresh();
-        if (!active) return;
+        const hasRecordings = await refresh();
+        // Do not repeatedly discover a source when an indexed recording or
+        // existing event YouTube link is already available.
+        if (!active || hasRecordings || event.youtube_url) return;
         setDiscovering(true);
         try {
           const { data, error } = await client.functions.invoke('discover-ftc-event-videos', {
@@ -58,7 +61,7 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
       })().catch(console.error);
     }
     return () => { active = false; };
-  }, [event.season_year, event.event_code]);
+  }, [event.season_year, event.event_code, event.youtube_url]);
 
   const provider = discoveredProvider ?? event.official_livestream_url;
   const hasProvider = provider && /^https:\/\/fimav\.us\/live\//.test(provider);
