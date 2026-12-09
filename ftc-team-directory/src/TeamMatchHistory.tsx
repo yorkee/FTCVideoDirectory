@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock3, ExternalLink, MapPin, RefreshCw, Trophy } from 'lucide-react';
 import { hasSupabaseConfig, supabase } from './lib/supabase';
 import type { Team } from './types';
@@ -17,7 +17,7 @@ type Match = {
   redTeams: FirstRecord[];
   blueTeams: FirstRecord[];
 };
-type TeamEvent = { event: FirstRecord & { youtubeUrl?: string | null; youtubeVerified?: boolean }; matches: Match[] };
+type TeamEvent = { event: FirstRecord & { youtubeUrl?: string | null; youtubeVerified?: boolean }; matches: Match[]; hasMatchVideos?: boolean };
 type HistoryResponse = { success: boolean; season: number; teamNumber: number; events: TeamEvent[]; error?: string };
 
 function text(value: unknown, fallback = ''): string {
@@ -72,7 +72,88 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     catch { setCopyFeedback(prev => ({ ...prev, [url]: 'Select and copy the URL manually' })); }
   }
 
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [eventLoading, setEventLoading] = useState<Record<string, boolean>>({});
+  const [eventErrors, setEventErrors] = useState<Record<string, string>>({});
+  const versionRef = useRef(0);
+  const controllersRef = useRef(new Set<AbortController>());
+  const inFlightRef = useRef(new Map<string, Promise<void>>());
+  const loadedRef = useRef(new Set<string>());
+
+  function abortPending() {
+    for (const controller of controllersRef.current) controller.abort();
+    controllersRef.current.clear();
+    inFlightRef.current.clear();
+    loadedRef.current.clear();
+  }
+
+  async function loadEvent(eventCode: string, version: number): Promise<void> {
+    if (!supabase || version !== versionRef.current || loadedRef.current.has(eventCode)) return;
+    const existing = inFlightRef.current.get(eventCode);
+    if (existing) return existing;
+    const controller = new AbortController();
+    controllersRef.current.add(controller);
+    setEventLoading(prev => ({ ...prev, [eventCode]: true }));
+    setEventErrors(prev => ({ ...prev, [eventCode]: '' }));
+    const request = (async () => {
+      try {
+        const { data, error: invokeError } = await supabase!.functions.invoke('get-ftc-team-matches', {
+          body: { teamNumber: team.team_number, seasonYear: team.season_year, mode: 'event', eventCode },
+          signal: controller.signal,
+        });
+        if (invokeError) throw invokeError;
+        const result = data as HistoryResponse;
+        if (!result?.success) throw new Error(result?.error || 'Event matches could not be loaded.');
+        const detail = result.events.find(item => text(item.event.code) === eventCode);
+        if (!detail) throw new Error('Event results were not returned.');
+        if (version !== versionRef.current) return;
+        const hasVideos = detail.matches.some(match => (match.videos?.length ?? 0) > 0);
+        loadedRef.current.add(eventCode);
+        setHistory(prev => prev ? {
+          ...prev,
+          events: prev.events.map(item =>
+            text(item.event.code) === eventCode ? { ...detail, hasMatchVideos: hasVideos } : item),
+        } : prev);
+        // Preserve an explicit user choice while automatically expanding video-bearing events.
+        setExpanded(prev => Object.prototype.hasOwnProperty.call(prev, eventCode)
+          ? prev : { ...prev, [eventCode]: hasVideos });
+      } catch (e) {
+        if (version === versionRef.current && !controller.signal.aborted) {
+          setEventErrors(prev => ({
+            ...prev, [eventCode]: e instanceof Error ? e.message : 'Could not load event matches.',
+          }));
+        }
+      } finally {
+        controllersRef.current.delete(controller);
+        if (version === versionRef.current) {
+          setEventLoading(prev => ({ ...prev, [eventCode]: false }));
+        }
+      }
+    })();
+    inFlightRef.current.set(eventCode, request);
+    await request;
+    if (inFlightRef.current.get(eventCode) === request) inFlightRef.current.delete(eventCode);
+  }
+
+  function toggleEvent(event: TeamEvent) {
+    const code = text(event.event.code);
+    if (!code) return;
+    const next = !expanded[code];
+    setExpanded(prev => ({ ...prev, [code]: next }));
+    // No-video events stay collapsed by default, but their full FIRST history
+    // is still available on demand when explicitly expanded.
+    if (next && !loadedRef.current.has(code) && !inFlightRef.current.has(code)) {
+      void loadEvent(code, versionRef.current);
+    }
+  }
+
   async function loadHistory() {
+    const version = ++versionRef.current;
+    abortPending();
+    setHistory(null);
+    setExpanded({});
+    setEventLoading({});
+    setEventErrors({});
     if (!hasSupabaseConfig || !supabase) {
       setLoading(false);
       setError('Connect the live Supabase project to load FIRST match history.');
@@ -80,24 +161,60 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     }
     setLoading(true);
     setError('');
+    const controller = new AbortController();
+    controllersRef.current.add(controller);
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('get-ftc-team-matches', {
-        body: { teamNumber: team.team_number, seasonYear: team.season_year },
+        body: { teamNumber: team.team_number, seasonYear: team.season_year, mode: 'events' },
+        signal: controller.signal,
       });
       if (invokeError) throw invokeError;
       const result = data as HistoryResponse;
-      if (!result?.success) throw new Error(result?.error || 'FIRST match history could not be loaded.');
+      if (!result?.success) throw new Error(result?.error || 'FIRST event history could not be loaded.');
+      if (version !== versionRef.current) return;
       setHistory(result);
+
+      // Gracefully handle an older deployed Edge Function until the new version ships.
+      if (result.events.some(item => item.hasMatchVideos === undefined)) {
+        const initialExpansion: Record<string, boolean> = {};
+        for (const item of result.events) {
+          const code = text(item.event.code);
+          if (!code) continue;
+          loadedRef.current.add(code);
+          initialExpansion[code] = item.matches.some(match => (match.videos?.length ?? 0) > 0);
+        }
+        setExpanded(initialExpansion);
+        return;
+      }
+
+      const withVideos = result.events.filter(item => item.hasMatchVideos === true);
+      setEventLoading(Object.fromEntries(withVideos.map(item => [text(item.event.code), true])));
+      let nextIndex = 0;
+      // Four concurrent event requests, with each event appearing as soon as it finishes.
+      void Promise.all(Array.from({ length: Math.min(4, withVideos.length) }, async () => {
+        while (version === versionRef.current) {
+          const index = nextIndex++;
+          if (index >= withVideos.length) return;
+          const code = text(withVideos[index].event.code);
+          if (code) await loadEvent(code, version);
+        }
+      }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Match history could not be loaded. Please try again.');
+      if (version === versionRef.current && !controller.signal.aborted) {
+        setError(e instanceof Error ? e.message : 'Match history could not be loaded. Please try again.');
+      }
     } finally {
-      setLoading(false);
+      controllersRef.current.delete(controller);
+      if (version === versionRef.current) setLoading(false);
     }
   }
 
-  useEffect(() => { void loadHistory(); }, [team.team_number, team.season_year]);
+  useEffect(() => {
+    void loadHistory();
+    return () => { versionRef.current++; abortPending(); };
+  }, [team.team_number, team.season_year]);
 
-  if (loading) return <div className="match-history-state"><span className="spinner" />Loading events and matches from FIRST…</div>;
+  if (loading) return <div className="match-history-state"><span className="spinner" />Loading competitions from FIRST…</div>;
   if (error) return <div className="match-history-state"><p>{error}</p><button className="match-retry" onClick={() => void loadHistory()}><RefreshCw size={14} /> Try again</button></div>;
 
   const events = history?.events ?? [];
@@ -105,23 +222,34 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
 
   return <section className="match-history">
     <div className="match-history-heading">
-      <div><strong>Season match history</strong><small>{events.length} event{events.length === 1 ? '' : 's'} · {matchesCount} match{matchesCount === 1 ? '' : 'es'}</small></div>
+      <div><strong>Season match history</strong><small>{events.length} event{events.length === 1 ? '': 's'} · {matchesCount} match{matchesCount === 1 ? '' : 'es'} loaded</small></div>
       <button className="match-refresh" onClick={() => void loadHistory()} aria-label="Refresh match history"><RefreshCw size={14} /></button>
     </div>
     {!events.length ? <div className="match-history-empty">FIRST has not published event or match data for this team and season yet.</div> :
-      events.map(({ event, matches }) => {
+      events.map((item) => {
+        const { event, matches } = item;
+        const eventCode = text(event.code);
+        const isExpanded = expanded[eventCode] === true;
+        const isLoadingEvent = Boolean(eventLoading[eventCode]);
+        const eventError = eventErrors[eventCode];
         const eventName = text(event.name, text(event.code, 'FTC Event'));
         const location = [text(event.venue), [text(event.city), text(event.stateprov), text(event.country)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
         return <article className="event-history-card" key={text(event.code, eventName)}>
-          <div className="event-history-top">
+          <button type="button" className="event-history-top" aria-expanded={isExpanded}
+            onClick={() => toggleEvent(item)}
+            style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer' }}>
             <div><span className="event-code">{text(event.code, 'EVENT')}</span><h3>{eventName}</h3></div>
-            <span className="event-match-count">{matches.length} MATCH{matches.length === 1 ? '' : 'ES'}</span>
-          </div>
+            <span className="event-match-count">{isLoadingEvent
+              ? <><span className="spinner" style={{ width: 14, height: 14, borderWidth: 2, display: 'inline-block', verticalAlign: 'middle' }} /> Loading videos…</>
+              : eventError ? 'LOAD FAILED'
+              : loadedRef.current.has(eventCode) ? `${matches.length} MATCH${matches.length === 1 ? '' : 'ES'}`
+              : 'NO MATCH VIDEOS'} {isExpanded ? '▾' : '▸'}</span>
+          </button>
           <div className="event-meta">
             {dateRange(event) && <span><CalendarDays size={13} />{dateRange(event)}</span>}
             {location && <span><MapPin size={13} />{location}</span>}
           </div>
-          {text(event.code) && (
+          {isExpanded && loadedRef.current.has(eventCode) && text(event.code) && (
             <EventVideos
               event={{
                 season_year: team.season_year,
@@ -131,7 +259,8 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
               }}
             />
           )}
-          {!matches.length ? <p className="event-no-matches">No published matches for this team at this event yet.</p> :
+          {eventError && <div className="match-history-state"><p>{eventError}</p><button className="match-retry" onClick={() => void loadEvent(eventCode, versionRef.current)}><RefreshCw size={14} /> Try again</button></div>}
+          {isExpanded && !eventError && (isLoadingEvent ? <div className="match-history-state"><span className="spinner" /> Loading match videos…</div> : !matches.length ? <p className="event-no-matches">No published matches for this team at this event yet.</p> :
             <div className="match-list">{matches.map((match, index) => {
               const played = isPlayed(match);
               const redWon = match.scoreRedFinal !== null && match.scoreBlueFinal !== null && match.scoreRedFinal > match.scoreBlueFinal;
@@ -154,7 +283,7 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
                 </div>
                 {!played && <span className="match-upcoming"><Clock3 size={12} /> NOT SCORED</span>}
               </div>;
-            })}</div>}
+            })}</div>)}
         </article>;
       })}
     <p className="first-attribution">Match and event data provided by <a href="https://ftc-events.firstinspires.org/services/API" target="_blank" rel="noreferrer">FIRST Tech Challenge Events API <ExternalLink size={11} /></a>.</p>
