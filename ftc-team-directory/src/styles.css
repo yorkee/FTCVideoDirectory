@@ -1128,3 +1128,31 @@ section[aria-labelledby="how-it-works"] .feature-strip {
   .brand-copy strong { font-size: 19px; }
   .brand-copy small { font-size: 10px; }
 }
+
+/* Keep mobile onboarding accessible while reducing space for returning visitors. */
+.how-it-works-heading {
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin: 0 0 0.75rem;
+}
+.how-it-works-toggle {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.how-it-works-toggle:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+.how-it-works-chevron { transform: rotate(0); transition: transform 150ms ease; }
+.how-it-works-chevron.open { transform: rotate(90deg); }
+@media (min-width: 761px) {
+  .how-it-works-toggle { cursor: default; }
+  .how-it-works-chevron { display: none; }
+}
