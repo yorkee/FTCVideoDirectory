@@ -11,7 +11,8 @@ const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
 const MOBILE_BREAKPOINT = '(max-width: 760px)';
 const MOBILE_VISIT_KEY = 'ftc-directory-mobile-visit-count';
-const MOBILE_SESSION_KEY = 'ftc-directory-mobile-session-counted';
+// Cache once per page load, including React Strict Mode's repeated initializers.
+let pageMobileVisitCount: number | undefined;
 
 function isMobileView() {
   return window.matchMedia(MOBILE_BREAKPOINT).matches;
@@ -19,17 +20,16 @@ function isMobileView() {
 
 function getMobileVisitCount() {
   if (!isMobileView()) return 0;
+  if (pageMobileVisitCount !== undefined) return pageMobileVisitCount;
   try {
     const stored = Number(window.localStorage.getItem(MOBILE_VISIT_KEY));
     const previousCount = Number.isFinite(stored) ? Math.min(4, Math.max(0, stored)) : 0;
-    if (window.sessionStorage.getItem(MOBILE_SESSION_KEY) === '1') return previousCount;
     const count = Math.min(4, previousCount + 1);
     window.localStorage.setItem(MOBILE_VISIT_KEY, String(count));
-    window.sessionStorage.setItem(MOBILE_SESSION_KEY, '1');
-    return count;
+    return (pageMobileVisitCount = count);
   } catch {
     // Storage may be disabled: leave onboarding visible rather than breaking search.
-    return 1;
+    return (pageMobileVisitCount = 1);
   }
 }
 
