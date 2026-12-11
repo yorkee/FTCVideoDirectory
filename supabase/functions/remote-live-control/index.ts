@@ -42,6 +42,24 @@ Deno.serve(async (req) => {
           typeof b.youtube_url !== "string" || !/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(b.youtube_url) ||
           !Number.isInteger(b.offset_seconds) || b.offset_seconds < 0 || b.offset_seconds > 2147483647 ||
           !["disabled", "preview", "automatic"].includes(b.publication_mode)) return reply({ error: "Invalid settings" }, 400);
+      if (b.verify_video !== undefined && typeof b.verify_video !== "boolean")
+        return reply({ error: "Invalid verification flag" }, 400);
+      if (b.verify_video === true) {
+        const current = await db.from(control).select("command_version").eq("id", 1).single();
+        if (current.error || current.data.command_version !== b.command_version)
+          return reply({ error: "Command changed; refresh and retry" }, 409);
+        const event = await db.from("ftc_events").select("event_code").eq("season_year", b.season).eq("event_code", b.event_code).maybeSingle();
+        if (event.error) throw new Error("Event lookup failed");
+        if (!event.data) return reply({ error: "Event does not exist" }, 400);
+        const id = new URL(b.youtube_url).searchParams.get("v")!;
+        const videos = await db.from("ftc_event_videos").select("season_year,event_code,youtube_url,recording_type,verified").like("youtube_url", "%"+id+"%");
+        if (videos.error) throw new Error("Recording lookup failed");
+        const rows = videos.data ?? [];
+        if (rows.some(v => v.season_year !== b.season || v.event_code !== b.event_code || v.recording_type === "practice"))
+          return reply({ error: "Recording has a conflicting event association or practice classification" }, 409);
+        const registered = await db.from("ftc_event_videos").upsert({season_year:b.season,event_code:b.event_code,youtube_url:b.youtube_url,recording_type:"competition",verified:true},{onConflict:"season_year,event_code,youtube_url"});
+        if (registered.error) return reply({ error: "Recording registration failed" }, 400);
+      }
       Object.assign(patch, { season: b.season, event_code: b.event_code, youtube_url: b.youtube_url,
         offset_seconds: b.offset_seconds, publication_mode: b.publication_mode });
     }
