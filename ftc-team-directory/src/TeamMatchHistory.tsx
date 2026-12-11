@@ -3,6 +3,7 @@ import { CalendarDays, Clock3, ExternalLink, MapPin, RefreshCw, Trophy } from 'l
 import { hasSupabaseConfig, supabase } from './lib/supabase';
 import type { Team } from './types';
 import EventVideos from './components/events/EventVideos';
+import posthog from './lib/posthog';
 
 type FirstRecord = Record<string, unknown>;
 type Match = {
@@ -72,6 +73,7 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
   const [refreshWarning, setRefreshWarning] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<Record<string, string>>({});
   async function copyVideo(url: string) {
+    posthog.capture('match_video_link_copied', { team_number: team.team_number });
     try { await navigator.clipboard.writeText(url); setCopyFeedback(prev => ({ ...prev, [url]: 'Copied!' })); }
     catch { setCopyFeedback(prev => ({ ...prev, [url]: 'Select and copy the URL manually' })); }
   }
@@ -143,6 +145,7 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     const code = text(event.event.code);
     if (!code) return;
     const next = !expanded[code];
+    posthog.capture('team_event_toggled', { event_code: code, expanded: next, team_number: team.team_number, has_match_videos: event.hasMatchVideos });
     setExpanded(prev => ({ ...prev, [code]: next }));
     // No-video events stay collapsed by default, but their full FIRST history
     // is still available on demand when explicitly expanded.
@@ -310,10 +313,10 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
                 <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span className="alliance-label">RED{redWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b></div>
                 <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span className="alliance-label">BLUE{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b></div>
                 {!!match.unknownTeams?.length && <div className="match-alliance"><span className="alliance-label">TEAMS (ALLIANCES PENDING)</span><small>{teamList(match.unknownTeams, team.team_number)}</small></div>}
-                {primaryVideo && <a className="match-row-overlay" href={primaryVideo.youtubeUrl} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${match.description || 'match ' + match.matchNumber}`} />}
+                {primaryVideo && <a className="match-row-overlay" href={primaryVideo.youtubeUrl} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${match.description || 'match ' + match.matchNumber}`} onClick={() => posthog.capture('match_video_clicked', { team_number: team.team_number, event_code: eventCode, tournament_level: match.tournamentLevel, match_number: match.matchNumber })} />}
                 <div className="match-video-links">
                   {(match.videos ?? []).map((video, i) => <div className="match-video-item" key={`${video.youtubeVideoId}-${video.startSeconds}`}>
-                    <a href={video.youtubeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>
+                    <a href={video.youtubeUrl} target="_blank" rel="noopener noreferrer" onClick={() => posthog.capture('match_video_clicked', { team_number: team.team_number, event_code: eventCode, tournament_level: match.tournamentLevel, match_number: match.matchNumber })}><ExternalLink size={13} /> Watch match{(match.videos?.length ?? 0) > 1 ? ` (${i + 1})` : ''}</a>
                     <div className="match-video-actions"><button type="button" onClick={() => void copyVideo(video.youtubeUrl)}>Copy link</button><details open={copyFeedback[video.youtubeUrl] === 'Select and copy the URL manually' ? true : undefined}><summary>Show URL</summary><input readOnly value={video.youtubeUrl} aria-label={`YouTube URL for recording ${i + 1}`} onFocus={e => e.currentTarget.select()} /></details></div>
                     <span className="copy-feedback" role="status">{copyFeedback[video.youtubeUrl] ?? ''}</span>
                   </div>)}

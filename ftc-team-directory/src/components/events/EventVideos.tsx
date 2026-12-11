@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import type { EventRow } from './types';
+import posthog from '../../lib/posthog';
 
 type Recording = {
   youtube_url: string;
@@ -69,6 +70,7 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
     /^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(video.youtube_url)
   );
   const legacyUrl = event.youtube_url;
+  const trackVideoClick = (linkType: string) => posthog.capture('event_video_link_clicked', { event_code: event.event_code, season_year: event.season_year, link_type: linkType });
 
   function renderRecordings() {
     if (recordings.length) {
@@ -78,6 +80,7 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
             href={video.youtube_url}
             target="_blank"
             rel="noreferrer"
+            onClick={() => trackVideoClick('recording')}
           >
             Watch {video.recording_type === 'unknown' ? 'event recording' : video.recording_type}
           </a>
@@ -91,6 +94,7 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
             href={legacyUrl}
             target="_blank"
             rel="noreferrer"
+            onClick={() => trackVideoClick('legacy_video')}
           >
             Watch event video{event.youtube_verified ? '' : ' (unverified)'}
           </a>
@@ -108,6 +112,7 @@ export default function EventVideos({ event }: { event: VideoEvent }) {
             href={provider}
             target="_blank"
             rel="noreferrer"
+            onClick={() => trackVideoClick('official_livestream')}
           >
             Official livestream
           </a>
