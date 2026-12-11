@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 const root = document.getElementById('root')!;
 root.innerHTML = `<style>body{font:16px system-ui;max-width:48rem;margin:auto;padding:20px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px;box-sizing:border-box}input{width:100%}button{margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere}fieldset{margin:16px 0}</style>
 <h1>Live administration</h1><p id="environment"></p><form id="login"><label>Email<input id="email" type="email" required autocomplete="username"></label><label>Password<input id="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form>
-<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event" value="USMISECMP"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><label>Publication mode<select id="publication"><option value="disabled">Disabled (collection only)</option><option value="preview">Preview (no public writes)</option><option value="automatic">Automatic (publish validated matches)</option></select></label><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections</h2><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
+<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event" value="USMISECMP"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><label>Publication mode<select id="publication"><option value="disabled">Disabled (collection only)</option><option value="preview">Preview (no public writes)</option><option value="automatic">Automatic (publish validated matches)</option></select></label><label><input id="verify-video" type="checkbox" style="width:auto"> Verify and register competition video</label><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections</h2><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -62,11 +62,13 @@ async function command(action: string) {
         (u.pathname.startsWith('/live/') ? u.pathname.split('/')[2] : u.searchParams.get('v')) : null;
       if(!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('Invalid YouTube URL');
       Object.assign(body,{season:Number(input('season').value),event_code:input('event').value.trim().toUpperCase(),
-        youtube_url:'https://www.youtube.com/watch?v='+id,offset_seconds:Number(input('offset').value),publication_mode:(el('publication') as HTMLSelectElement).value});
+        youtube_url:'https://www.youtube.com/watch?v='+id,offset_seconds:Number(input('offset').value),publication_mode:(el('publication') as HTMLSelectElement).value,verify_video:input('verify-video').checked});
     }
+    if(body.verify_video && !window.confirm('Verify this recording as competition video for '+body.event_code+'? This registers the video even in Preview or Disabled mode.')) return;
     if(body.publication_mode === 'automatic' && !window.confirm('Publish validated matches to the public directory for '+body.event_code+'?')) return;
     const data=await request(body);
     version=data.control.command_version;
+    input('verify-video').checked=false;
     error('');
   } catch(e){error(String(e));}
   finally{busy=false;}
