@@ -423,11 +423,14 @@ Deno.serve(async (req: Request) => {
         .select("match_phase,match_number,first_series,ftc_match_teams(team_number,alliance,station),ftc_match_videos(youtube_video_id,start_seconds,youtube_url)")
         .eq("season_year", seasonYear).eq("event_code", eventCode),
         Promise.all(["qual", "playoff"].map(async level => {
-          const [schedulePayload, resultPayload] = await Promise.all([
+          const [scheduleResult, matchResult] = await Promise.allSettled([
             firstGet(`${seasonYear}/schedule/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
             firstGet(`${seasonYear}/matches/${encodeURIComponent(eventCode)}?tournamentLevel=${level}`, headers),
           ]);
-          return mergeScheduleAndResults(schedulePayload, resultPayload, level);
+          for (const result of [scheduleResult, matchResult]) {
+            if (result.status === "rejected") console.warn("FIRST match data unavailable", eventCode, level, result.reason);
+          }
+          return mergeScheduleAndResults(scheduleResult.status === "fulfilled" ? scheduleResult.value : {}, matchResult.status === "fulfilled" ? matchResult.value : {}, level);
         })),
       ]);
       const { data: recordings, error: recordingsError } = recordingResponse;
@@ -442,6 +445,7 @@ Deno.serve(async (req: Request) => {
       };
 
       const matchesForEvent = matchGroups.flat();
+      const attached = new Set<NonNullable<typeof published>[number]>();
       const matches = matchesForEvent.map(match => {
         const normalized = normalizeMatch(match);
         const level = normalized.tournamentLevel.toLowerCase();
@@ -461,13 +465,33 @@ Deno.serve(async (req: Request) => {
           return phase === "qualification" ? row.match_number === normalized.matchNumber :
             phase === "playoff" && row.first_series === 0 && displayNumber > 0 && row.match_number === displayNumber;
         });
+        if (candidates.length === 1) attached.add(candidates[0]);
         const videos = candidates.length === 1 ? candidates[0].ftc_match_videos.map(v => ({
           youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url
         })).sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds) : [];
-        return { ...normalized, videos };
+        return { ...normalized, videos, awaitingFirst: false, unknownTeams: [] as FirstRecord[] };
       })
         .filter(match => [...match.redTeams, ...match.blueTeams].some(team => Number(team.teamNumber) === teamNumber))
-        .sort((a, b) => a.tournamentLevel.toLowerCase() === b.tournamentLevel.toLowerCase()
+      ;
+      for (const row of published ?? []) {
+        if (attached.has(row) || !row.ftc_match_videos.length || !row.ftc_match_teams.some(t => Number(t.team_number) === teamNumber)) continue;
+        if (!["qualification", "playoff"].includes(row.match_phase)) continue;
+        const teams = row.ftc_match_teams.map(t => ({ teamNumber: t.team_number, alliance: t.alliance, station: t.station }));
+        matches.push({
+          matchNumber: row.match_number,
+          firstSeries: row.first_series ?? 0,
+          description: "",
+          tournamentLevel: row.match_phase === "playoff" ? "playoff" : "qual",
+          startTime: null, scoreRedFinal: null, scoreBlueFinal: null,
+          redTeams: teams.filter(t => t.alliance === "red"),
+          blueTeams: teams.filter(t => t.alliance === "blue"),
+          unknownTeams: teams.filter(t => t.alliance !== "red" && t.alliance !== "blue"),
+          awaitingFirst: true,
+          videos: row.ftc_match_videos.map(v => ({ youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url }))
+            .sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds),
+        });
+      }
+      matches.sort((a, b) => a.tournamentLevel.toLowerCase() === b.tournamentLevel.toLowerCase()
           ? a.firstSeries - b.firstSeries || a.matchNumber - b.matchNumber
           : a.tournamentLevel.toLowerCase() === "playoff" ? 1 : -1);
       console.log("match_history_event", { eventCode, elapsedMs: Math.round(performance.now() - eventStart) });
