@@ -22,13 +22,19 @@ Deno.serve(async (req) => {
     if (authError || !user || !allowed.includes(user.id)) return reply({ error: "Forbidden" }, 403);
     const control = "ftc_live_stream_control";
     if (req.method === "GET") {
-      const [c, s, r] = await Promise.all([
+      const [c, s] = await Promise.all([
         db.from(control).select("*").eq("id", 1).single(),
         db.from("ftc_live_stream_status").select("*").eq("id", 1).single(),
-        db.from("ftc_live_stream_results").select("*").order("updated_at", { ascending: false }).limit(50),
       ]);
-      if (c.error || s.error || r.error) throw new Error("Read failed");
-      return reply({ control: c.data, status: s.data, results: r.data });
+      if (c.error || s.error) throw new Error("Read failed");
+      if (!c.data.season || !c.data.event_code) return reply({ control: c.data, status: s.data, results: [] });
+      const r = await db.from("ftc_live_stream_results")
+        .select("*,ftc_live_stream_sessions!inner(season,event_code)")
+        .eq("ftc_live_stream_sessions.season", c.data.season)
+        .eq("ftc_live_stream_sessions.event_code", c.data.event_code)
+        .order("updated_at", { ascending: false }).limit(50);
+      if (r.error) throw new Error("Read failed");
+      return reply({ control: c.data, status: s.data, results: r.data.map(({ftc_live_stream_sessions, ...row}) => row) });
     }
     if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
     const b = await req.json();

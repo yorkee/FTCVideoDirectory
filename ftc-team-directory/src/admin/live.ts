@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 const root = document.getElementById('root')!;
 root.innerHTML = `<style>body{font:16px system-ui;max-width:48rem;margin:auto;padding:20px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px;box-sizing:border-box}input{width:100%}button{margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere}fieldset{margin:16px 0}</style>
 <h1>Live administration</h1><p id="environment"></p><form id="login"><label>Email<input id="email" type="email" required autocomplete="username"></label><label>Password<input id="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form>
-<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event" value="USMISECMP"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><label>Publication mode<select id="publication"><option value="disabled">Disabled (collection only)</option><option value="preview">Preview (no public writes)</option><option value="automatic">Automatic (publish validated matches)</option></select></label><label><input id="verify-video" type="checkbox" style="width:auto"> Verify and register competition video</label><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections</h2><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
+<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event" value="USMISECMP"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><label>Publication mode<select id="publication"><option value="disabled">Disabled (collection only)</option><option value="preview">Preview (no public writes)</option><option value="automatic">Automatic (publish validated matches)</option></select></label><label><input id="verify-video" type="checkbox" style="width:auto"> Verify and register competition video</label><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections <span id="results-event"></span></h2><button id="clear-results" disabled>Clear display</button><button id="show-results" disabled>Show all</button><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -13,6 +13,23 @@ let version: number | null = null;
 let busy = false;
 let timer: number | undefined;
 let generation = 0;
+type Detection = { updated_at?: string };
+let recentResults: Detection[] = [];
+let clearedThrough: number | null = null;
+let resultsEvent = "";
+function renderResults() {
+  const rows = clearedThrough === null ? recentResults : recentResults.filter(row => Date.parse(row.updated_at ?? "") > clearedThrough!);
+  el("results").textContent = JSON.stringify(rows, null, 2);
+  (el("clear-results") as HTMLButtonElement).disabled = rows.length === 0;
+  (el("show-results") as HTMLButtonElement).disabled = clearedThrough === null;
+}
+el("clear-results").onclick = () => {
+  const timestamps = recentResults.map(row => Date.parse(row.updated_at ?? "")).filter(Number.isFinite);
+  if (!timestamps.length) return;
+  clearedThrough = Math.max(...timestamps, clearedThrough ?? -Infinity);
+  renderResults();
+};
+el("show-results").onclick = () => { clearedThrough = null; renderResults(); };
 function error(message: string) { el('error').textContent = message; }
 async function request(body?: object) {
   const {data:{session}} = await db.auth.getSession();
@@ -45,7 +62,11 @@ async function refresh() {
     el('status').textContent = JSON.stringify({desired:data.control.desired_state,
       online:Number.isFinite(heartbeat) && Date.now()-heartbeat < 30000,
       ...data.status,command_version:version},null,2);
-    el('results').textContent = JSON.stringify(data.results,null,2);
+    const event = data.control.event_code ? `${data.control.season} / ${data.control.event_code}` : "";
+    if (event !== resultsEvent) { clearedThrough = null; resultsEvent = event; }
+    el("results-event").textContent = event ? `(${event})` : "";
+    recentResults = Array.isArray(data.results) ? data.results : [];
+    renderResults();
     error('');
   } catch(e) { if(g===generation) error(String(e)); }
   finally {busy=false;}
@@ -78,6 +99,11 @@ for(const action of ['start','stop','switch']) el(action).onclick=()=>void comma
 function show(signedIn:boolean) {
   generation++;
   version=null;
+  recentResults = [];
+  resultsEvent = "";
+  el("results-event").textContent = "";
+  clearedThrough = null;
+  renderResults();
   el('login').hidden=signedIn;
   el('panel').hidden=!signedIn;
   window.clearInterval(timer);
