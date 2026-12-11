@@ -1,6 +1,6 @@
 import posthog from 'posthog-js';
 
-const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN as string | undefined;
+const token = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
 const host = import.meta.env.VITE_POSTHOG_HOST as string | undefined;
 
 function reportMissing(name: string) {
@@ -29,7 +29,7 @@ if (token && host) {
   });
   posthog.logger.info('app_started', { mode: import.meta.env.MODE });
 } else {
-  if (!token) reportMissing('VITE_POSTHOG_PROJECT_TOKEN');
+  if (!token) reportMissing('VITE_POSTHOG_KEY');
   if (!host) reportMissing('VITE_POSTHOG_HOST');
 }
 
