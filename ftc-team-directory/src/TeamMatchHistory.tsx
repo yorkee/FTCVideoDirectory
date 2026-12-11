@@ -8,6 +8,8 @@ type FirstRecord = Record<string, unknown>;
 type Match = {
   matchNumber: number;
   firstSeries?: number;
+  awaitingFirst?: boolean;
+  unknownTeams?: FirstRecord[];
   videos?: { youtubeVideoId: string; startSeconds: number; youtubeUrl: string }[];
   description: string;
   tournamentLevel: string;
@@ -172,7 +174,6 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     const queue: string[] = [];
     let workers = 0;
     let visible = false;
-    let officialReceived = false;
     function pump() {
       while (workers < 4 && queue.length && version === versionRef.current) {
         const code = queue.shift()!;
@@ -182,8 +183,6 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
     }
     function apply(result: HistoryResponse, official: boolean) {
       if (version !== versionRef.current) return;
-      if (!official && officialReceived) return;
-      if (official) officialReceived = true;
       if (!result.events.length && !official) return;
       visible = visible || result.events.length > 0;
       setHistory(prev => {
@@ -192,9 +191,9 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
           const code = text(item.event.code);
           const old = merged.get(code);
           merged.set(code, old ? {
-            ...item, event: {...old.event, ...item.event},
+            ...item, event: official ? {...old.event, ...item.event} : {...item.event, ...old.event},
             matches: loadedRef.current.has(code) ? old.matches : item.matches,
-            hasMatchVideos: loadedRef.current.has(code) ? old.hasMatchVideos : item.hasMatchVideos,
+            hasMatchVideos: loadedRef.current.has(code) ? old.hasMatchVideos : Boolean(old.hasMatchVideos || item.hasMatchVideos),
           } : item);
         }
         return {...result, events: [...merged.values()]};
@@ -310,6 +309,7 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
                 <div className="match-label"><strong>{match.description || `${match.tournamentLevel.toLowerCase() === 'playoff' ? 'Playoff' : 'Qualification'} ${match.matchNumber}`}</strong><small>{match.startTime ? new Date(match.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</small></div>
                 <div className={`match-alliance red ${thisTeamRed ? 'team-alliance' : ''} `}><span className="alliance-label">RED{redWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.redTeams, team.team_number)}</small><b>{played ? match.scoreRedFinal : '—'}</b></div>
                 <div className={`match-alliance blue ${thisTeamBlue ? 'team-alliance' : ''}`}><span className="alliance-label">BLUE{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</span><small>{teamList(match.blueTeams, team.team_number)}</small><b>{played ? match.scoreBlueFinal : '—'}</b></div>
+                {!!match.unknownTeams?.length && <div className="match-alliance"><span className="alliance-label">TEAMS (ALLIANCES PENDING)</span><small>{teamList(match.unknownTeams, team.team_number)}</small></div>}
                 {primaryVideo && <a className="match-row-overlay" href={primaryVideo.youtubeUrl} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${match.description || 'match ' + match.matchNumber}`} />}
                 <div className="match-video-links">
                   {(match.videos ?? []).map((video, i) => <div className="match-video-item" key={`${video.youtubeVideoId}-${video.startSeconds}`}>
@@ -319,7 +319,7 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
                   </div>)}
                   {!primaryVideo && <small>Video unavailable</small>}
                 </div>
-                {!played && <span className="match-upcoming"><Clock3 size={12} /> NOT SCORED</span>}
+                {!played && <span className="match-upcoming"><Clock3 size={12} /> {match.awaitingFirst ? "AWAITING FIRST DATA" : "NOT SCORED"}</span>}
               </div>;
             })}</div>)}
         </article>;
