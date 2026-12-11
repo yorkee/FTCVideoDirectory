@@ -41,9 +41,9 @@ Deno.serve(async (req) => {
           typeof b.event_code !== "string" || !/^[A-Z0-9]+$/.test(b.event_code) ||
           typeof b.youtube_url !== "string" || !/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(b.youtube_url) ||
           !Number.isInteger(b.offset_seconds) || b.offset_seconds < 0 || b.offset_seconds > 2147483647 ||
-          b.publication_mode !== "disabled") return reply({ error: "Invalid settings; only disabled publication is supported" }, 400);
+          !["disabled", "preview", "automatic"].includes(b.publication_mode)) return reply({ error: "Invalid settings" }, 400);
       Object.assign(patch, { season: b.season, event_code: b.event_code, youtube_url: b.youtube_url,
-        offset_seconds: b.offset_seconds, publication_mode: "disabled" });
+        offset_seconds: b.offset_seconds, publication_mode: b.publication_mode });
     }
     const { data, error } = await db.from(control).update(patch).eq("id", 1)
       .eq("command_version", b.command_version).select().maybeSingle();
