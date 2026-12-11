@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 const root = document.getElementById('root')!;
 root.innerHTML = `<style>body{font:16px system-ui;max-width:48rem;margin:auto;padding:20px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px;box-sizing:border-box}input{width:100%}button{margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere}fieldset{margin:16px 0}</style>
 <h1>Live administration</h1><p id="environment"></p><form id="login"><label>Email<input id="email" type="email" required autocomplete="username"></label><label>Password<input id="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form>
-<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><p>Publication disabled (collection only)</p><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections</h2><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
+<section id="panel" hidden><button id="logout">Sign out</button><fieldset><legend>Stream settings</legend><label>Season<input id="season" type="number" value="2026"></label><label>Event code<input id="event" value="USMISECMP"></label><label>YouTube URL<input id="url" type="url"></label><label>Offset in seconds<input id="offset" type="number" min="0" value="0"></label><p>Publication disabled (collection only)</p><button id="start">Start</button><button id="stop">Stop</button><button id="switch">Switch stream</button></fieldset><h2>Status</h2><pre id="status"></pre><h2>Recent detections</h2><pre id="results"></pre></section><p id="error" role="alert"></p><a href="/">Public directory</a>`;
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -36,7 +36,7 @@ async function refresh() {
     if (g !== generation) return;
     if (version === null) {
       input('season').value = String(data.control.season ?? 2026);
-      input('event').value = data.control.event_code ?? '';
+      input('event').value = data.control.event_code || 'USMISECMP';
       input('url').value = data.control.youtube_url ?? '';
       input('offset').value = String(data.control.offset_seconds ?? 0);
     }
@@ -69,6 +69,7 @@ async function command(action: string) {
     error('');
   } catch(e){error(String(e));}
   finally{busy=false;}
+  await refresh();
 }
 for(const action of ['start','stop','switch']) el(action).onclick=()=>void command(action);
 function show(signedIn:boolean) {
