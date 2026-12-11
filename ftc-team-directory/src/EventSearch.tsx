@@ -3,6 +3,7 @@ import EventCard from './components/events/EventCard';
 import EventDetailsModal from './components/events/EventDetailsModal';
 import type { EventRow } from './components/events/types';
 import { supabase } from './lib/supabase';
+import posthog from './lib/posthog';
 
 export default function EventSearch({query, season, exactCode}: {query: string; season: number; exactCode: boolean}) {
   const [rows,setRows] = useState<EventRow[]>([]);
@@ -32,8 +33,10 @@ export default function EventSearch({query, season, exactCode}: {query: string; 
         if(!active) return;
         const matches = (data ?? []) as EventRow[];
         setRows(matches);
+        posthog.capture('event_search_performed', { result_count: Math.min(matches.length, 30), has_more: matches.length > 30, page, season_year: season });
         if(exactCode && page===0) setSelected(matches.find(e=>e.event_code.toLowerCase()===query.trim().toLowerCase()) ?? null);
-      } catch(e) {if(active) setError(e instanceof Error ? e.message : 'Event search failed.');}
+      } catch(e) {if(active) posthog.logger.error('event_search_failed', { error_name: e instanceof Error ? e.name : 'unknown', page, season_year: season });
+        if(active) setError(e instanceof Error ? e.message : 'Event search failed.');}
       finally {if(active) setLoading(false);}
     },delay);
     return () => {active=false; controller.abort(); window.clearTimeout(timer);};
@@ -64,7 +67,10 @@ export default function EventSearch({query, season, exactCode}: {query: string; 
           <EventCard
             key={event.season_year + ':' + event.event_code}
             event={event}
-            onSelect={setSelected}
+            onSelect={row => {
+              posthog.capture('event_selected', { event_code: row.event_code, season_year: row.season_year });
+              setSelected(row);
+            }}
           />
         ))}
       </div>
