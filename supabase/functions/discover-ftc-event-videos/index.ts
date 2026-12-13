@@ -1,3 +1,4 @@
+import { recordingDivision } from "./division.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
 const reply = (body: unknown, status = 200) =>
@@ -80,7 +81,7 @@ Deno.serve(async (req) => {
 
     const { data: event, error } = await db
       .from("ftc_events")
-      .select("event_code,event_name,official_livestream_url,date_start,date_end,video_discovery_next_at")
+      .select("event_code,event_name,official_livestream_url,date_start,date_end,video_discovery_next_at,parent_event_code")
       .eq("season_year", seasonYear)
       .eq("event_code", eventCode)
       .single();
@@ -184,6 +185,25 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Resolve the entire championship family before attributing shared recordings.
+    const parentCode = event.parent_event_code ?? eventCode;
+    const { data: divisions, error: divisionError } = await db.from("ftc_events")
+      .select("event_code,event_name").eq("season_year", seasonYear)
+      .eq("parent_event_code", parentCode);
+    if (divisionError) throw divisionError;
+    if (event.parent_event_code) {
+      try {
+        const parentPage = "https://ftc-events.firstinspires.org/" + seasonYear + "/" + encodeURIComponent(parentCode);
+        candidates.push(...links(await (await page(parentPage)).text()));
+        const regional = "https://fimav.us/live/" + seasonYear + "/" + encodeURIComponent(parentCode);
+        if (parentCode.startsWith("USMI")) {
+          candidates.push(...links(await (await page(regional)).text()));
+        }
+      } catch {
+        warnings.push("Parent recording source unavailable");
+      }
+    }
+
     // Normalize, classify and deduplicate recordings.
     const recordings = new Map<string, {
       season_year: number;
@@ -197,9 +217,15 @@ Deno.serve(async (req) => {
       const url = video(c.url);
       if (!url) continue;
 
+      const family = divisions ?? [];
+      const attributed = recordingDivision(c.title, family);
+      if (event.parent_event_code && attributed !== eventCode) continue;
+      // Parent discovery must not publish division recordings or ambiguous shared links.
+      if (!event.parent_event_code && family.length) continue;
+
       const kind = /practice|inspection/i.test(c.title)
         ? "practice"
-        : /competition|qualification|playoff/i.test(c.title)
+        : (/competition|qualification|playoff/i.test(c.title) || (attributed === eventCode && /\bday\s*\d+\b/i.test(c.title)))
         ? "competition"
         : "unknown";
 
