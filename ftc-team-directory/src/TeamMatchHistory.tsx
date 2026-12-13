@@ -255,7 +255,16 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
   if (loading) return <div className="match-history-state"><span className="spinner" />Loading competitions from FIRST…</div>;
   if (error) return <div className="match-history-state"><p>{error}</p><button className="match-retry" onClick={() => void loadHistory()}><RefreshCw size={14} /> Try again</button></div>;
 
-  const events = history?.events ?? [];
+  // Sort a copy so cached and asynchronously merged results always render newest first.
+  const eventDate = (event: FirstRecord) => {
+    const start = Date.parse(text(event.dateStart));
+    const end = Date.parse(text(event.dateEnd));
+    return Number.isFinite(start) ? start : Number.isFinite(end) ? end : -Infinity;
+  };
+  const events = [...(history?.events ?? [])].sort((a, b) =>
+    (eventDate(b.event) - eventDate(a.event)) ||
+    text(a.event.code).localeCompare(text(b.event.code))
+  );
   const matchesCount = events.reduce((count, item) => count + item.matches.length, 0);
 
   return <section className="match-history">
