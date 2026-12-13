@@ -22,8 +22,8 @@ begin
     where m.season_year=new.season_year and m.event_code=new.event_code and v.youtube_video_id=vid
   ) then return new; end if;
   insert into public.ftc_video_processing_jobs
-    (season_year,event_code,event_name,video_url,youtube_video_id)
-  select new.season_year,new.event_code,e.event_name,new.youtube_url,vid
+    (season_year,event_code,event_name,video_url)
+  select new.season_year,new.event_code,e.event_name,new.youtube_url
   from public.ftc_events e
   where e.season_year=new.season_year and e.event_code=new.event_code
   on conflict do nothing;
