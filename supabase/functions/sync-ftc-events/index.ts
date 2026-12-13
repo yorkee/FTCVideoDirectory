@@ -40,6 +40,17 @@ Deno.serve(async (req) => {
         }
         if (value) row[dest] = value;
       }
+      const parent = text(e.divisionCode)?.toUpperCase() ?? null;
+      if (parent && (!/^[A-Z0-9_-]{2,40}$/.test(parent) || parent === code))
+        throw Error("Invalid division parent: " + code);
+      row.parent_event_code = parent;
+      if (typeof e.fieldCount === "number" && Number.isInteger(e.fieldCount) && e.fieldCount >= 0)
+        row.field_count = e.fieldCount;
+      const typeId = Number(e.type);
+      if (e.type != null && String(e.type).trim() && Number.isInteger(typeId))
+        row.first_event_type_id = typeId;
+      if (text(e.typeName)) row.first_event_type_name = text(e.typeName);
+      if (text(e.regionCode)) row.region_code = text(e.regionCode);
       return row;
     });
     const existing = new Set<string>();
