@@ -21,6 +21,40 @@ export type EventMatchResponse = {
 };
 export type VideoFilter = 'all' | 'with-video' | 'without-video';
 
+export function matchTeamNumbers(teams: FirstRecord[]): number[] {
+  return teams.map(team => Number(team.teamNumber ?? team.team))
+    .filter(n => Number.isSafeInteger(n) && n > 0);
+}
+
+// Query each distinct team once; bounded IN filters keep request URLs short.
+export function eventTeamNumberBatches(matches: EventMatch[]): number[][] {
+  const numbers = [...new Set(matches.flatMap(match => matchTeamNumbers([
+    ...match.redTeams, ...match.blueTeams, ...(match.unknownTeams ?? []),
+  ])))];
+  const batches: number[][] = [];
+  for (let i = 0; i < numbers.length; i += 100) batches.push(numbers.slice(i, i + 100));
+  return batches;
+}
+
+export function matchTeamLabels(teams: FirstRecord[], names: ReadonlyMap<number, string>) {
+  return matchTeamNumbers(teams).map(number => ({number, name: names.get(number)?.trim() || ''}));
+}
+
+export async function loadEventTeamNames(matches: EventMatch[], fetchBatch: (numbers: number[]) => Promise<{team_number: number; team_name: string | null}[]>) {
+  const batches = eventTeamNumberBatches(matches);
+  const results = await Promise.allSettled(batches.map(async numbers => fetchBatch(numbers)));
+  const names = new Map<number, string>();
+  for (const result of results) {
+    if (result.status === 'rejected') continue;
+    for (const row of result.value) {
+      if (typeof row.team_name === 'string' && row.team_name.trim()) {
+        names.set(Number(row.team_number), row.team_name.trim());
+      }
+    }
+  }
+  return {names, unavailable: results.some(result => result.status === 'rejected')};
+}
+
 export function eventMatchLabel(match: EventMatch): string {
   const description = match.description.trim();
   if (description) return description;

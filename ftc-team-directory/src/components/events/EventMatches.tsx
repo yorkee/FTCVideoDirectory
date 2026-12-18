@@ -3,15 +3,23 @@ import { Clock3, ExternalLink, RefreshCw, Trophy } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import posthog from '../../lib/posthog';
 import type { EventRow } from './types';
-import { eventMatchLabel, groupEventMatches, matchVideos, type EventMatch, type EventMatchResponse, type VideoFilter } from './eventMatchModel';
+import { eventMatchLabel, groupEventMatches, loadEventTeamNames, matchTeamLabels, matchVideos, type EventMatch, type EventMatchResponse, type VideoFilter } from './eventMatchModel';
 
-function teamNumbers(teams: Record<string, unknown>[]) {
-  return teams.map(team => Number(team.teamNumber ?? team.team)).filter(n => Number.isInteger(n) && n > 0).map(n => '#' + n).join(' · ') || '—';
+function TeamList({teams, names}: {teams: Record<string, unknown>[]; names: ReadonlyMap<number, string>}) {
+  const labels = matchTeamLabels(teams, names);
+  if (!labels.length) return <span>—</span>;
+  return <ul className="event-match-teams">
+    {labels.map(({number, name}, index) => <li key={`${number}-${index}`}>
+      <span className="event-match-team-number">#{number}</span>{name && <> {name}</>}
+    </li>)}
+  </ul>;
 }
 
 export default function EventMatches({event}: {event: EventRow}) {
   const [matches, setMatches] = useState<EventMatch[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [teamNames, setTeamNames] = useState<ReadonlyMap<number, string>>(new Map());
+  const [teamNamesUnavailable, setTeamNamesUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -24,6 +32,8 @@ export default function EventMatches({event}: {event: EventRow}) {
     setError('');
     setWarnings([]);
     setMatches([]);
+    setTeamNames(new Map());
+    setTeamNamesUnavailable(false);
     setFilter('all');
     setCopied('');
     void (async () => {
@@ -40,10 +50,26 @@ export default function EventMatches({event}: {event: EventRow}) {
         }
         const detail = response.events?.find(item => item.event.code === event.event_code);
         if (!detail || !Array.isArray(detail.matches)) throw new Error('No event match results were returned.');
-        if (active) {
-          setMatches(detail.matches);
-          setWarnings(detail.matchDataWarnings ?? []);
-        }
+        if (!active) return;
+        setMatches(detail.matches);
+        setWarnings(detail.matchDataWarnings ?? []);
+        setLoading(false);
+
+        // Team names enrich the official match data, never gate it. Look up
+        // only participating teams in the same season as this event.
+        const client = supabase;
+        const {names, unavailable} = await loadEventTeamNames(detail.matches, async numbers => {
+          const {data: rows, error: lookupError} = await client.from('ftc_teams')
+            .select('team_number,team_name')
+            .eq('season_year', event.season_year)
+            .in('team_number', numbers)
+            .abortSignal(controller.signal);
+          if (lookupError) throw lookupError;
+          return rows ?? [];
+        });
+        if (!active) return;
+        setTeamNames(names);
+        setTeamNamesUnavailable(unavailable);
       } catch (e) {
         if (active && !controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load event matches.');
       } finally {
@@ -87,16 +113,16 @@ export default function EventMatches({event}: {event: EventRow}) {
           <strong>{label}</strong>
           {!played && !match.awaitingFirst && <small><Clock3 size={12} /> Not scored</small>}
           {match.awaitingFirst && <small>Awaiting FIRST match identity</small>}
-          {!!match.unknownTeams?.length && <small>Teams: {teamNumbers(match.unknownTeams)} (alliances pending)</small>}
+          {!!match.unknownTeams?.length && <div className="event-match-unknown-teams"><small>Teams (alliances pending)</small><TeamList teams={match.unknownTeams} names={teamNames} /></div>}
         </div>
         <div className="event-match-alliance event-match-red" role="cell">
           <span className="event-match-mobile-label">Red</span>
-          <span>{teamNumbers(match.redTeams)}</span>
+          <TeamList teams={match.redTeams} names={teamNames} />
           <strong>{played ? match.scoreRedFinal : '—'}{redWon && <Trophy size={13} aria-label="Winning alliance" />}</strong>
         </div>
         <div className="event-match-alliance event-match-blue" role="cell">
           <span className="event-match-mobile-label">Blue</span>
-          <span>{teamNumbers(match.blueTeams)}</span>
+          <TeamList teams={match.blueTeams} names={teamNames} />
           <strong>{played ? match.scoreBlueFinal : '—'}{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</strong>
         </div>
         <div className="event-match-recordings" role="cell">
@@ -143,6 +169,7 @@ export default function EventMatches({event}: {event: EventRow}) {
       : error ? <div className="match-history-state" role="alert"><p>{error}</p><button className="match-retry" onClick={() => setRetry(n => n + 1)}><RefreshCw size={14} /> Try again</button></div>
       : <>
         {warnings.length > 0 && <p className="event-match-warning" role="status">Some FIRST schedule or result data is unavailable. Showing available matches and recordings. Refresh to retry.</p>}
+        {teamNamesUnavailable && <p className="event-match-warning" role="status">Some team names could not be loaded. Team numbers, scores and recording links are still available.</p>}
         {!!official.length && <div className="event-match-filters" aria-label="Filter event matches">
           {([
             ['all', 'All matches', official.length],
