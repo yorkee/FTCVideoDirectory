@@ -67,3 +67,29 @@ Without `YOUTUBE_API_KEY`, FIRST event/team relationships continue to sync and m
 Select Events and search by event code, partial name, city, state or venue. Direct links: `?event_code=USMIROQ&season=2026` and `?event_search=Michigan%20Qualifier`. The search uses `search_ftc_events` RPC and only returns indexed events. Worldwide event sync and individual match video links are future work.
 
 Manual checks: run `npm ci` and `npm run build`; verify team search, event search, direct URLs, empty/error states and pagination against a configured Supabase project.
+
+### Event match search
+
+Select an event in the Events tab (or open an `event_code` direct link) to
+see all its official qualification, playoff and finals matches. The default
+view includes matches without recordings. Each indexed match shows the
+timestamped YouTube link(s), alliance teams and available scores; use the
+video filters to find missing recordings or watch only recorded matches.
+
+The UI calls `get-ftc-team-matches` with
+`{mode: "event-all", seasonYear: 2026, eventCode: "..."}`. This read-only
+mode requires an indexed event code, not a team number; it combines FIRST's
+schedule and results with the event's existing published match recordings.
+Unattached recordings remain in a separate awaiting-FIRST group, and partial
+FIRST responses are labeled rather than presented as complete. Division and
+parent championship events retain their own official identities. The existing
+full-event stream links remain separate from timestamped match links.
+
+Deploy the updated `get-ftc-team-matches` Edge Function together with its
+`match-attachment.ts` and `event-match-data.ts` dependencies before deploying
+the frontend build. No database migration or additional API credentials are
+required. Validate locally with:
+
+- `node --test supabase/functions/get-ftc-team-matches/*_test.ts` (from repository root)
+- `node --test tests/eventMatchModel.test.ts` (from ftc-team-directory)
+- `npm run build` (from ftc-team-directory)
