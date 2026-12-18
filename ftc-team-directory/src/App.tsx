@@ -125,7 +125,7 @@ export default function App() {
       <div className="topbar-right"><span className="season-pill"><i />{seasonLabel} SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
     </header>
     <aside className="support-banner" aria-label="Support the FTC Directory">
-      <p>Find this site helpful? Please consider supporting us with a donation.</p>
+      <p>Find this site helpful? Please consider supporting Infinity Tech #13684 with a donation.</p>
       <a href="https://gofund.me/d0091cf81" target="_blank" rel="noopener noreferrer" aria-label="Donate on GoFundMe (opens in a new tab)">
         <Heart size={16} aria-hidden="true" /> Donate on GoFundMe <ExternalLink size={12} aria-hidden="true" />
       </a>
