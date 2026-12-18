@@ -6,8 +6,8 @@ import type { Team } from './types';
 import EventSearch from './EventSearch';
 import TeamMatchHistory from './TeamMatchHistory';
 import posthog from './lib/posthog';
+import { readDirectorySearch } from './lib/directoryLinks';
 
-const seasonYear = 2026;
 const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
 const MOBILE_BREAKPOINT = '(max-width: 760px)';
@@ -49,20 +49,19 @@ export default function App() {
     media.addEventListener('change', handleChange);
     return () => media.removeEventListener('change', handleChange);
   }, [mobileVisits]);
-  const [mode, setMode] = useState<'teams'|'events'>(() => {const p=new URLSearchParams(window.location.search);return p.has('event_code')||p.has('event_search')?'events':'teams';});
-  const [eventQuery,setEventQuery] = useState(()=>{const p=new URLSearchParams(window.location.search);return p.get('event_code') ?? p.get('event_search') ?? '';});
-  const [exactCode,setExactCode] = useState(()=>new URLSearchParams(window.location.search).has('event_code'));
-  const eventSeason = Number(new URLSearchParams(window.location.search).get('season')) || seasonYear;
-  const [query, setQuery] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('team_number')?.trim() || params.get('team_name')?.trim() || '';
-  });
+  const [initialSearch] = useState(() => readDirectorySearch(window.location.search));
+  const seasonYear = initialSearch.season;
+  const seasonLabel = `${seasonYear}–${String(seasonYear + 1).slice(-2)}`;
+  const [mode, setMode] = useState<'teams'|'events'>(initialSearch.mode);
+  const [eventQuery,setEventQuery] = useState(initialSearch.eventQuery);
+  const [exactCode,setExactCode] = useState(initialSearch.exactEventCode);
+  const [query, setQuery] = useState(initialSearch.teamQuery);
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [searchTrigger, setSearchTrigger] = useState(0);
-  const immediateSearchRef = useRef(new URLSearchParams(window.location.search).has('team_number') || new URLSearchParams(window.location.search).has('team_name'));
+  const immediateSearchRef = useRef(Boolean(initialSearch.teamQuery));
   const submitSearch = () => { immediateSearchRef.current = true; setSearchTrigger(n => n + 1); };
   const term = query.trim();
   const isNumber = /^\d+$/.test(term);
@@ -96,7 +95,7 @@ export default function App() {
           );
           setSelectedTeam(exactMatch ? matches[0] : null);
         } else if (demoMode) {
-          const matches = demoTeams.filter(team => isNumber ? String(team.team_number).includes(term) : (team.team_name ?? '').toLowerCase().includes(term.toLowerCase()));
+          const matches = demoTeams.filter(team => team.season_year === seasonYear && (isNumber ? String(team.team_number).includes(term) : (team.team_name ?? '').toLowerCase().includes(term.toLowerCase())));
           if (!active) return;
           posthog.capture('team_search_performed', { query_type: isNumber ? 'team_number' : 'team_name', result_count: matches.length });
           setTeams(matches);
@@ -116,14 +115,14 @@ export default function App() {
       } finally { if (active) setLoading(false); }
     }, delay);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [term, isNumber, mode, searchTrigger]);
+  }, [term, isNumber, mode, searchTrigger, seasonYear]);
 
   const heading = useMemo(() => !term ? 'Find your team.' : isNumber ? `Team number ${term}` : `Results for “${term}”`, [term, isNumber]);
   const clear = () => { setQuery(''); setSelectedTeam(null); };
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand"><a href="/" className="brand-home" aria-label="FTC Directory home"><img className="brand-logo" src={`${import.meta.env.BASE_URL}images/infinity-tech-white.svg`} alt="Infinity Tech" /></a><div className="brand-copy"><a className="brand-title" href="/"><strong>FTC DIRECTORY</strong></a><small>THE COMPETITION VIDEO INDEX</small><a className="brand-affiliation" href="?team_number=13684">Affiliated with Infinity Tech #13684</a></div></div>
-      <div className="topbar-right"><span className="season-pill"><i />2026–27 SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
+      <div className="topbar-right"><span className="season-pill"><i />{seasonLabel} SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
     </header>
     <main>
       <section aria-labelledby="how-it-works">
@@ -134,9 +133,9 @@ export default function App() {
         </h2>
         {(!isMobile || howItWorksOpen) && <div id="how-it-works-content"><div className="feature-strip"><div className="feature"><span className="feature-icon"><Search size={18} /></span><div><strong>1. Scan</strong><small>Read livestream scoreboards using OCR</small></div></div><div className="feature"><span className="feature-icon"><Database size={18} /></span><div><strong>2. Match</strong><small>Match official FTC competition data</small></div></div><div className="feature"><span className="feature-icon"><Film size={18} /></span><div><strong>3. Watch</strong><small>Jump directly to individual matches</small></div></div></div></div>}
       </section>
-      <section className="hero compact-search"><div className="search-panel">{(!isMobile || mobileVisits <= 3) && <p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p>}<div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{if(mode!=='teams')posthog.capture('search_mode_changed',{mode:'teams'});setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{if(mode!=='events')posthog.capture('search_mode_changed',{mode:'events'});setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “13684” or “Infinity Tech”" onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }} aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across the current season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
+      <section className="hero compact-search"><div className="search-panel">{(!isMobile || mobileVisits <= 3) && <p style={{ fontSize: '1.1rem', fontWeight: 500, lineHeight: 1.5, opacity: 1, margin: '0 0 1rem' }}>Quickly find FTC match videos by team number or name. Jump directly to matches without searching through hours of livestreams.</p>}<div className="search-modes" aria-label="Search mode"><button aria-pressed={mode==='teams'} onClick={()=>{if(mode!=='teams')posthog.capture('search_mode_changed',{mode:'teams'});setMode('teams');setSelectedTeam(null);}}>Teams</button><button aria-pressed={mode==='events'} onClick={()=>{if(mode!=='events')posthog.capture('search_mode_changed',{mode:'events'});setMode('events');setSelectedTeam(null);}}>Events</button></div>{mode==='events' ? <><div className="search-label"><span>EVENT DIRECTORY</span><span className="search-hint">Search by code, name or location</span></div><div className="search-box"><Search size={21}/><input value={eventQuery} onChange={e=>{setExactCode(false);setEventQuery(e.target.value);}} placeholder="Try Michigan Qualifier or USMIROQ" aria-label="Search FTC events"/>{eventQuery && <button className="clear-button" aria-label="Clear event search" onClick={()=>{setExactCode(false);setEventQuery('');}}><X size={18}/></button>}</div></> : <><div className="search-label"><span>TEAM DIRECTORY</span><span className="search-hint">Search by team name or number</span></div><div className="search-box"><Search size={21} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Try “13684” or “Infinity Tech”" onKeyDown={e => { if (e.key === 'Enter') submitSearch(); }} aria-label="Search by FTC team name or number" />{query && <button className="clear-button" onClick={clear} aria-label="Clear search"><X size={18} /></button>}<span className="search-shortcut">↵</span></div><div className="search-foot"><span><Sparkles size={13} /> Search across this season</span><span>{term ? (isNumber ? 'TEAM NUMBER' : 'TEAM NAME') : 'START TYPING TO SEARCH'}</span></div></>}</div>
       </section>
-      {mode==='events' ? <EventSearch query={eventQuery} season={eventSeason} exactCode={exactCode}/> : <section className="content-section"><div className="section-heading"><div><div className="eyebrow dark"><b />TEAM EXPLORER</div><h2>{heading}</h2></div>{term && <span className="result-count">{loading ? 'SEARCHING…' : `${teams.length} MATCH${teams.length === 1 ? '' : 'ES'}`}</span>}</div>
+      {mode==='events' ? <EventSearch query={eventQuery} season={seasonYear} exactCode={exactCode}/> : <section className="content-section"><div className="section-heading"><div><div className="eyebrow dark"><b />TEAM EXPLORER</div><h2>{heading}</h2></div>{term && <span className="result-count">{loading ? 'SEARCHING…' : `${teams.length} MATCH${teams.length === 1 ? '' : 'ES'}`}</span>}</div>
         {!term ? <div className="start-state"><div className="start-icon"><Compass size={25} /></div><div><strong>Your next match starts here.</strong><p>Enter a team name or number above to explore the directory.</p></div><div className="start-decoration">FTC<span>✳</span></div></div>
           : loading ? <div className="loading-state"><span className="spinner" />Searching teams…</div>
             : error ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={25} /></div><h3>We couldn't complete that search.</h3><p>{error}</p><button className="text-button" onClick={submitSearch}>Try again <ArrowRight size={15} /></button></div>
@@ -146,12 +145,12 @@ export default function App() {
                   <h3>{team.team_name || `FTC Team ${team.team_number}`}</h3>
                 </div>
                 <div className="card-bottom"><span><Film size={14} /> Competition videos</span><span className="view-link">VIEW TEAM <ChevronRight size={13} /></span></div></button>)}</div></>
-                : <div className="empty-state"><div className="empty-icon"><Database size={25} /></div><h3>{hasSupabaseConfig ? 'No teams found yet.' : 'The directory is getting ready.'}</h3><p>{hasSupabaseConfig ? 'No matching teams are in the current-season directory. Team data will appear here once the FIRST sync is complete.' : 'Connect the Supabase project to search the live team directory. You can still explore the interface in demo mode.'}</p>{hasSupabaseConfig && <button className="text-button" onClick={clear}>Clear search <ArrowRight size={15} /></button>}</div>}
+                : <div className="empty-state"><div className="empty-icon"><Database size={25} /></div><h3>{hasSupabaseConfig ? 'No teams found yet.' : 'The directory is getting ready.'}</h3><p>{hasSupabaseConfig ? 'No matching teams are in the selected-season directory. Team data will appear here once the FIRST sync is complete.' : 'Connect the Supabase project to search the live team directory. You can still explore the interface in demo mode.'}</p>{hasSupabaseConfig && <button className="text-button" onClick={clear}>Clear search <ArrowRight size={15} /></button>}</div>}
       </section>}
 
 
     </main>
     <footer className="footer"><span>FTC DIRECTORY <i>·</i> COMMUNITY BUILT</span><span>FIRST® Tech Challenge is a program of FIRST. This is an independent community project.</span></footer>
-    {mode==='teams' && selectedTeam && <div className="modal-backdrop" onClick={() => setSelectedTeam(null)}><div className="team-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setSelectedTeam(null)} aria-label="Close"><X size={19} /></button><span className="modal-kicker">FTC TEAM · 2026–2027</span><div className="modal-number">#{selectedTeam.team_number}</div><h2 id="modal-title">{selectedTeam.team_name || `FTC Team ${selectedTeam.team_number}`}</h2><div className="modal-divider" /><TeamMatchHistory team={selectedTeam} /><button className="modal-done" onClick={() => setSelectedTeam(null)}>Back to search</button></div></div>}
+    {mode==='teams' && selectedTeam && <div className="modal-backdrop" onClick={() => setSelectedTeam(null)}><div className="team-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setSelectedTeam(null)} aria-label="Close"><X size={19} /></button><span className="modal-kicker">FTC TEAM · {seasonYear}–{seasonYear + 1}</span><div className="modal-number">#{selectedTeam.team_number}</div><h2 id="modal-title">{selectedTeam.team_name || `FTC Team ${selectedTeam.team_number}`}</h2><div className="modal-divider" /><TeamMatchHistory team={selectedTeam} /><button className="modal-done" onClick={() => setSelectedTeam(null)}>Back to search</button></div></div>}
   </div>;
 }

@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { Clock3, ExternalLink, RefreshCw, Trophy } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import posthog from '../../lib/posthog';
+import { teamSearchHref } from '../../lib/directoryLinks';
 import type { EventRow } from './types';
 import { eventMatchLabel, groupEventMatches, loadEventTeamNames, matchTeamLabels, matchVideos, type EventMatch, type EventMatchResponse, type VideoFilter } from './eventMatchModel';
 
-function TeamList({teams, names}: {teams: Record<string, unknown>[]; names: ReadonlyMap<number, string>}) {
+function TeamList({teams, names, season}: {teams: Record<string, unknown>[]; names: ReadonlyMap<number, string>; season: number}) {
   const labels = matchTeamLabels(teams, names);
   if (!labels.length) return <span>—</span>;
   return <ul className="event-match-teams">
     {labels.map(({number, name}, index) => <li key={`${number}-${index}`}>
-      <span className="event-match-team-number">#{number}</span>{name && <> {name}</>}
+      <a className="event-match-team-link" href={teamSearchHref(number, season)} aria-label={`View team #${number}${name ? `, ${name}` : ''}`}>
+        <span className="event-match-team-number">#{number}</span>
+        {name && <span className="event-match-team-name">{name}</span>}
+      </a>
     </li>)}
   </ul>;
 }
@@ -113,16 +117,16 @@ export default function EventMatches({event}: {event: EventRow}) {
           <strong>{label}</strong>
           {!played && !match.awaitingFirst && <small><Clock3 size={12} /> Not scored</small>}
           {match.awaitingFirst && <small>Awaiting FIRST match identity</small>}
-          {!!match.unknownTeams?.length && <div className="event-match-unknown-teams"><small>Teams (alliances pending)</small><TeamList teams={match.unknownTeams} names={teamNames} /></div>}
+          {!!match.unknownTeams?.length && <div className="event-match-unknown-teams"><small>Teams (alliances pending)</small><TeamList teams={match.unknownTeams} names={teamNames} season={event.season_year} /></div>}
         </div>
         <div className="event-match-alliance event-match-red" role="cell">
           <span className="event-match-mobile-label">Red</span>
-          <TeamList teams={match.redTeams} names={teamNames} />
+          <TeamList teams={match.redTeams} names={teamNames} season={event.season_year} />
           <strong>{played ? match.scoreRedFinal : '—'}{redWon && <Trophy size={13} aria-label="Winning alliance" />}</strong>
         </div>
         <div className="event-match-alliance event-match-blue" role="cell">
           <span className="event-match-mobile-label">Blue</span>
-          <TeamList teams={match.blueTeams} names={teamNames} />
+          <TeamList teams={match.blueTeams} names={teamNames} season={event.season_year} />
           <strong>{played ? match.scoreBlueFinal : '—'}{blueWon && <Trophy size={13} aria-label="Winning alliance" />}</strong>
         </div>
         <div className="event-match-recordings" role="cell">

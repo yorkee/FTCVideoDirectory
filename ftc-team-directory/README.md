@@ -64,13 +64,15 @@ To enable automatic YouTube discovery, add a YouTube Data API v3 key to the Supa
 Without `YOUTUBE_API_KEY`, FIRST event/team relationships continue to sync and manually entered YouTube links still display, but automatic discovery is disabled.
 
 ## Event search
-Select Events and search by event code, partial name, city, state or venue. Direct links: `?event_code=USMIROQ&season=2026` and `?event_search=Michigan%20Qualifier`. The search uses `search_ftc_events` RPC and only returns indexed events. Worldwide event sync and individual match video links are future work.
+Select Events and search by event code, partial name, city, state or venue. Direct links: `?event=USMIROQ` (the existing `?event_code=USMIROQ&season=2026` also works) and `?event_search=Michigan%20Qualifier`. The search uses `search_ftc_events` RPC and only returns indexed events.
+
+Click either the team number or name in an event match to open `?team_number=13684`, and click the event name/code in a team’s history to open the corresponding event. The separate match-count button still expands/collapses the team's matches. Direct links retain `season` when browsing a season other than the default.
 
 Manual checks: run `npm ci` and `npm run build`; verify team search, event search, direct URLs, empty/error states and pagination against a configured Supabase project.
 
 ### Event match search
 
-Select an event in the Events tab (or open an `event_code` direct link) to
+Select an event in the Events tab (or open an `event`/`event_code` direct link) to
 see all its official qualification, playoff and finals matches. The default
 view includes matches without recordings. Each indexed match shows the
 timestamped YouTube link(s), alliance teams and available scores; use the

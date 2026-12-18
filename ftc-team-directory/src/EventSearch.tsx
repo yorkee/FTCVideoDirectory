@@ -4,6 +4,7 @@ import EventDetailsModal from './components/events/EventDetailsModal';
 import type { EventRow } from './components/events/types';
 import { supabase } from './lib/supabase';
 import posthog from './lib/posthog';
+import { readDirectorySearch } from './lib/directoryLinks';
 
 export default function EventSearch({query, season, exactCode}: {query: string; season: number; exactCode: boolean}) {
   const [rows,setRows] = useState<EventRow[]>([]);
@@ -13,7 +14,7 @@ export default function EventSearch({query, season, exactCode}: {query: string; 
   const [page,setPage] = useState(0);
   const [retry,setRetry] = useState(0);
   const previousQuery = useRef(query);
-  const initialDirectQuery = useRef(Boolean(new URLSearchParams(window.location.search).get('event_code') || new URLSearchParams(window.location.search).get('event_search')));
+  const initialDirectQuery = useRef(Boolean(readDirectorySearch(window.location.search).eventQuery));
   useEffect(() => {setPage(0); setSelected(null);},[query,season]);
   useEffect(() => {
     let active = true;
