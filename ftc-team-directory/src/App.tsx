@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ChevronRight, CircleHelp, Compass, Database, ExternalLink, Film, Search, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Compass, Database, ExternalLink, Film, Heart, Search, Sparkles, X } from 'lucide-react';
 import { hasSupabaseConfig, supabase } from './lib/supabase';
 import { demoTeams } from './data/demoTeams';
 import type { Team } from './types';
@@ -124,6 +124,12 @@ export default function App() {
       <div className="brand"><a href="/" className="brand-home" aria-label="FTC Directory home"><img className="brand-logo" src={`${import.meta.env.BASE_URL}images/infinity-tech-white.svg`} alt="Infinity Tech" /></a><div className="brand-copy"><a className="brand-title" href="/"><strong>FTC DIRECTORY</strong></a><small>THE COMPETITION VIDEO INDEX</small><a className="brand-affiliation" href="?team_number=13684">Affiliated with Infinity Tech #13684</a></div></div>
       <div className="topbar-right"><span className="season-pill"><i />{seasonLabel} SEASON</span><a className="first-link" href="https://www.firstinspires.org/robotics/ftc" target="_blank" rel="noreferrer">About FTC <ExternalLink size={13} /></a></div>
     </header>
+    <aside className="support-banner" aria-label="Support the FTC Directory">
+      <p>Find this site helpful? Please consider supporting us with a donation.</p>
+      <a href="https://gofund.me/d0091cf81" target="_blank" rel="noopener noreferrer" aria-label="Donate on GoFundMe (opens in a new tab)">
+        <Heart size={16} aria-hidden="true" /> Donate on GoFundMe <ExternalLink size={12} aria-hidden="true" />
+      </a>
+    </aside>
     <main>
       <section aria-labelledby="how-it-works">
         <h2 id="how-it-works" className="how-it-works-heading">
