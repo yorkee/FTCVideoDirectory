@@ -4,6 +4,7 @@ import { hasSupabaseConfig, supabase } from './lib/supabase';
 import type { Team } from './types';
 import EventVideos from './components/events/EventVideos';
 import posthog from './lib/posthog';
+import { eventSearchHref } from './lib/directoryLinks';
 
 type FirstRecord = Record<string, unknown>;
 type Match = {
@@ -284,16 +285,18 @@ export default function TeamMatchHistory({ team }: { team: Team }) {
         const eventName = text(event.name, text(event.code, 'FTC Event'));
         const location = [text(event.venue), [text(event.city), text(event.stateprov), text(event.country)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
         return <article className="event-history-card" key={text(event.code, eventName)}>
-          <button type="button" className="event-history-top" aria-expanded={isExpanded}
-            onClick={() => toggleEvent(item)}
-            style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer' }}>
-            <div><span className="event-code">{text(event.code, 'EVENT')}</span><h3>{eventName}</h3></div>
-            <span className="event-match-count">{isLoadingEvent
+          <div className="event-history-top">
+            {eventCode ? <a className="event-history-title" href={eventSearchHref(eventCode, team.season_year)} aria-label={`View event ${eventName} (${eventCode})`}>
+              <span className="event-code">{eventCode}</span><h3>{eventName}</h3>
+            </a> : <div className="event-history-title"><span className="event-code">EVENT</span><h3>{eventName}</h3></div>}
+            <button type="button" className="event-history-toggle event-match-count" aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} matches for ${eventName}`}
+              disabled={!eventCode} onClick={() => toggleEvent(item)}>{isLoadingEvent
               ? <><span className="spinner" style={{ width: 14, height: 14, borderWidth: 2, display: 'inline-block', verticalAlign: 'middle' }} /> Loading videos…</>
               : eventError ? 'LOAD FAILED'
               : loadedRef.current.has(eventCode) ? `${matches.length} MATCH${matches.length === 1 ? '' : 'ES'}`
-              : 'NO MATCH VIDEOS'} {isExpanded ? '▾' : '▸'}</span>
-          </button>
+              : 'NO MATCH VIDEOS'} <span aria-hidden="true">{isExpanded ? '▾' : '▸'}</span></button>
+          </div>
           <div className="event-meta">
             {dateRange(event) && <span><CalendarDays size={13} />{dateRange(event)}</span>}
             {location && <span><MapPin size={13} />{location}</span>}
