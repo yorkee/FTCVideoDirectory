@@ -936,6 +936,16 @@ a.event-history-title:focus-visible { outline:2px solid var(--brand-red); outlin
 
 /* Infinity Tech-inspired branding. Keep result cards light and alliance colors distinct. */
 :root { --brand-red: #b50b3e; --brand-red-dark: #920832; --brand-tint: #fcecf1; }
+.support-banner { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:4px 16px; padding:7px 22px; background:#fff5f7; color:#582b3c; border-bottom:1px solid #eacbd5; font:500 14px/1.4 "DM Sans", sans-serif; text-align:center; }
+.support-banner p { margin:0; }
+.support-banner a { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; padding:4px 0; color:var(--brand-red-dark); font-weight:700; text-decoration:underline; text-underline-offset:3px; }
+.support-banner a:hover { color:var(--brand-red); }
+.support-banner a:focus-visible { outline:2px solid var(--brand-red-dark); outline-offset:3px; border-radius:3px; }
+.support-banner a svg { flex-shrink:0; }
+@media (max-width:600px) {
+  .support-banner { padding:7px 14px; font-size:13px; gap:0 12px; }
+  .support-banner a { min-height:36px; }
+}
 .topbar, .hero { background: var(--brand-red); color: #fff; }
 .brand-mark, .brand-copy small, .season-pill, .first-link,
 .hero .eyebrow, .hero h1 em, .hero-description, .hero-note { color: #fff; }
