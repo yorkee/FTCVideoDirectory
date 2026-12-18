@@ -54,3 +54,10 @@ test("finals are not attached using a legacy playoff display number alone", () =
   assert.equal(matchesPublishedIdentity({...published(2),first_series:0},
     {...final(2),description:"Finals Match 2"}),false);
 });
+test("legacy bracket identity may attach an exact station-assigned roster", () => {
+  const row = {...published(9),first_series:0,
+    ftc_match_teams:teams.map(t=>({team_number:t.teamNumber,alliance:t.station.slice(0,-1).toLowerCase(),station:Number(t.station.slice(-1))}))};
+  const ordinary={...final(1),matchNumber:1,firstSeries:9,description:"Lower Bracket Round 5 Match M 9"};
+  assert.equal(matchesPublishedIdentity(row, ordinary),true);
+  assert.equal(matchesPublishedIdentity({...row,ftc_match_teams:[]},{...ordinary,redTeams:[],blueTeams:[]}),false);
+});

@@ -20,7 +20,7 @@ export default function EventCard({ event, onSelect }: {
       </div>
       <div className="card-bottom">
         <span>{event.date_start ?? 'Date unavailable'}</span>
-        <span>VIEW EVENT</span>
+        <span>VIEW MATCHES</span>
       </div>
     </button>
   );

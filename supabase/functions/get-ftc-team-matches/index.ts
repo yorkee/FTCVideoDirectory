@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { matchesPublishedIdentity } from "./match-attachment.ts";
+import { buildEventMatches, mergeScheduleAndResults } from "./event-match-data.ts";
 
 const FIRST_BASE_URL = "https://ftc-api.firstinspires.org/v2.0";
 const ALLOWED_SEASONS = new Set([2026]);
@@ -32,25 +32,6 @@ function json(body: unknown, status = 200) {
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
-function numberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-function normalizeMatch(match: FirstRecord) {
-  const teams = Array.isArray(match.teams) ? match.teams as FirstRecord[] : [];
-  return {
-    matchNumber: Number(match.matchNumber ?? 0),
-    firstSeries: Number(match.series ?? 0),
-    description: typeof match.description === "string" ? match.description : "",
-    tournamentLevel: typeof match.tournamentLevel === "string" ? match.tournamentLevel : "qual",
-    startTime: typeof match.startTime === "string" ? match.startTime : null,
-    scoreRedFinal: numberOrNull(match.scoreRedFinal),
-    scoreBlueFinal: numberOrNull(match.scoreBlueFinal),
-    redTeams: teams.filter(team => String(team.station ?? "").toLowerCase().startsWith("red")),
-    blueTeams: teams.filter(team => String(team.station ?? "").toLowerCase().startsWith("blue")),
-  };
-}
 async function firstGet(path: string, headers: HeadersInit) {
   const response = await fetch(`${FIRST_BASE_URL}/${path}`, { headers, signal: AbortSignal.timeout(20000) });
   if (!response.ok) {
@@ -58,38 +39,6 @@ async function firstGet(path: string, headers: HeadersInit) {
     throw new Error(`FIRST API returned HTTP ${response.status}${retryAfter ? ` (Retry-After: ${retryAfter})` : ""}.`);
   }
   return await response.json();
-}
-function matchMergeKey(match: FirstRecord): string {
-  const teams = Array.isArray(match.teams) ? (match.teams as FirstRecord[])
-    .map(team => `${String(team.station ?? "").toLowerCase()}:${String(team.teamNumber ?? team.team ?? "")}`)
-    .sort()
-    .join(",") : "";
-  const description = text(match.description)?.toLowerCase() ?? "";
-  // Match numbers can repeat in playoff brackets. Alliance assignments distinguish
-  // those matches while still matching the scheduled row to its result row.
-  const fallback = `${description}:${String(match.field ?? "")}:${String(match.startTime ?? "")}`;
-  // FIRST playoff brackets can reuse a match number and the same alliance teams
-  // in different bracket series. Include series so those distinct matches do
-  // not overwrite each other when schedule rows and results are merged.
-  return [
-    String(match.series ?? ""),
-    String(match.matchNumber ?? ""),
-    teams || fallback,
-  ].join("|");
-}
-function mergeScheduleAndResults(schedulePayload: FirstRecord, resultPayload: FirstRecord, level: string): FirstRecord[] {
-  const scheduled = Array.isArray(schedulePayload.schedule) ? schedulePayload.schedule as FirstRecord[] : [];
-  const results = Array.isArray(resultPayload.matches) ? resultPayload.matches as FirstRecord[] : [];
-  const merged = new Map<string, FirstRecord>();
-  for (const match of scheduled) {
-    const key = matchMergeKey(match);
-    merged.set(key, { ...match, tournamentLevel: match.tournamentLevel ?? level });
-  }
-  for (const match of results) {
-    const key = matchMergeKey(match);
-    merged.set(key, { ...(merged.get(key) ?? {}), ...match, tournamentLevel: match.tournamentLevel ?? level });
-  }
-  return [...merged.values()];
 }
 function getEventStreamUrl(event: FirstRecord): string | null {
   // FIRST's Event schema exposes liveStreamUrl and may also provide webcasts.
@@ -252,8 +201,9 @@ Deno.serve(async (req: Request) => {
     const teamNumber = Number(body.teamNumber);
     const seasonYear = Number(body.seasonYear);
     // Older clients can still request the complete history without specifying a mode.
-    const mode = body.mode === "known-events" || body.mode === "events" || body.mode === "event" ? body.mode : "all";
-    if (!Number.isInteger(teamNumber) || teamNumber < 1 || teamNumber > 99999) {
+    const mode = body.mode === "known-events" || body.mode === "events" || body.mode === "event" || body.mode === "event-all" ? body.mode : "all";
+    const wholeEvent = mode === "event-all";
+    if (!wholeEvent && (!Number.isInteger(teamNumber) || teamNumber < 1 || teamNumber > 99999)) {
       return json({ success: false, error: "Enter a valid FTC team number." }, 400);
     }
     if (!ALLOWED_SEASONS.has(seasonYear)) {
@@ -284,7 +234,20 @@ Deno.serve(async (req: Request) => {
         matches: [], hasMatchVideos: videos.has(row.event_code),
       }))});
     }
-    if (mode === "event") {
+    if (wholeEvent) {
+      const eventCode = text(body.eventCode);
+      if (!eventCode || !/^[a-z0-9_-]{1,40}$/i.test(eventCode)) {
+        return json({ success: false, error: "Enter a valid event code." }, 400);
+      }
+      const { data: row, error } = await supabase.from("ftc_events")
+        .select("event_code,event_name,date_start,date_end,venue,city,state_prov,country,official_livestream_url")
+        .eq("season_year", seasonYear).eq("event_code", eventCode).maybeSingle();
+      if (error) throw error;
+      if (!row) return json({ success: false, error: "Event not found in the directory." }, 404);
+      sourceEvents = [{ code: row.event_code, name: row.event_name, dateStart: row.date_start,
+        dateEnd: row.date_end, venue: row.venue, city: row.city, stateprov: row.state_prov,
+        country: row.country, liveStreamUrl: row.official_livestream_url }];
+    } else if (mode === "event") {
       const eventCode = text(body.eventCode);
       if (!eventCode || !/^[a-z0-9_-]{1,40}$/i.test(eventCode)) {
         return json({ success: false, error: "Enter a valid event code." }, 400);
@@ -321,7 +284,7 @@ Deno.serve(async (req: Request) => {
       .map(event => toEventRow(event, seasonYear))
       .filter((event): event is EventRow => Boolean(event));
 
-    if (eventRows.length && mode !== "event") {
+    if (eventRows.length && mode !== "event" && !wholeEvent) {
       const { error: eventUpsertError } = await supabase.from("ftc_events").upsert(eventRows, { onConflict: "season_year,event_code" });
       if (eventUpsertError) throw new Error(`Could not save FIRST events: ${eventUpsertError.message}`);
 
@@ -373,7 +336,7 @@ Deno.serve(async (req: Request) => {
 
       const eventStreamUrl = getEventStreamUrl(event);
       const storedEvent = savedByCode.get(eventCode) as FirstRecord | undefined;
-      if (storedEvent && (eventStreamUrl !== text(storedEvent.youtube_url) || !storedEvent.youtube_verified || !text(storedEvent.youtube_url))) {
+      if (!wholeEvent && storedEvent && (eventStreamUrl !== text(storedEvent.youtube_url) || !storedEvent.youtube_verified || !text(storedEvent.youtube_url))) {
         discoveryJobs.push(async () => {
         const row = eventRows.find(item => item.event_code === eventCode);
         if (row) {
@@ -431,7 +394,12 @@ Deno.serve(async (req: Request) => {
           for (const result of [scheduleResult, matchResult]) {
             if (result.status === "rejected") console.warn("FIRST match data unavailable", eventCode, level, result.reason);
           }
-          return mergeScheduleAndResults(scheduleResult.status === "fulfilled" ? scheduleResult.value : {}, matchResult.status === "fulfilled" ? matchResult.value : {}, level);
+          const scheduleOk = scheduleResult.status === "fulfilled" && Array.isArray(scheduleResult.value.schedule);
+          const resultsOk = matchResult.status === "fulfilled" && Array.isArray(matchResult.value.matches);
+          return {
+            matches: mergeScheduleAndResults(scheduleOk ? scheduleResult.value : {}, resultsOk ? matchResult.value : {}, level),
+            warnings: [...(!scheduleOk ? [`${level} schedule`] : []), ...(!resultsOk ? [`${level} results`] : [])],
+          };
         })),
       ]);
       const { data: recordings, error: recordingsError } = recordingResponse;
@@ -445,42 +413,10 @@ Deno.serve(async (req: Request) => {
         youtubeVerified: Boolean(primaryRecording || storedEvent?.youtube_verified),
       };
 
-      const matchesForEvent = matchGroups.flat();
-      const attached = new Set<NonNullable<typeof published>[number]>();
-      const matches = matchesForEvent.map(match => {
-        const normalized = normalizeMatch(match);
-        const candidates = (published ?? []).filter(row => matchesPublishedIdentity(row, normalized));
-        if (candidates.length === 1) attached.add(candidates[0]);
-        const videos = candidates.length === 1 ? candidates[0].ftc_match_videos.map(v => ({
-          youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url
-        })).sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds) : [];
-        return { ...normalized, videos, awaitingFirst: false, unknownTeams: [] as FirstRecord[] };
-      })
-        .filter(match => [...match.redTeams, ...match.blueTeams].some(team => Number(team.teamNumber) === teamNumber))
-      ;
-      for (const row of published ?? []) {
-        if (attached.has(row) || !row.ftc_match_videos.length || !row.ftc_match_teams.some(t => Number(t.team_number) === teamNumber)) continue;
-        if (!["qualification", "playoff"].includes(row.match_phase)) continue;
-        const teams = row.ftc_match_teams.map(t => ({ teamNumber: t.team_number, alliance: t.alliance, station: t.station }));
-        matches.push({
-          matchNumber: row.match_number,
-          firstSeries: row.first_series ?? 0,
-          description: "",
-          tournamentLevel: row.match_phase === "playoff" ? "playoff" : "qual",
-          startTime: null, scoreRedFinal: null, scoreBlueFinal: null,
-          redTeams: teams.filter(t => t.alliance === "red"),
-          blueTeams: teams.filter(t => t.alliance === "blue"),
-          unknownTeams: teams.filter(t => t.alliance !== "red" && t.alliance !== "blue"),
-          awaitingFirst: true,
-          videos: row.ftc_match_videos.map(v => ({ youtubeVideoId: v.youtube_video_id, startSeconds: v.start_seconds, youtubeUrl: v.youtube_url }))
-            .sort((a,b) => a.youtubeVideoId.localeCompare(b.youtubeVideoId) || a.startSeconds-b.startSeconds),
-        });
-      }
-      matches.sort((a, b) => a.tournamentLevel.toLowerCase() === b.tournamentLevel.toLowerCase()
-          ? a.firstSeries - b.firstSeries || a.matchNumber - b.matchNumber
-          : a.tournamentLevel.toLowerCase() === "playoff" ? 1 : -1);
+      const matches = buildEventMatches(matchGroups.flatMap(group => group.matches), published ?? [], wholeEvent ? null : teamNumber);
+      const matchDataWarnings = matchGroups.flatMap(group => group.warnings);
       console.log("match_history_event", { eventCode, elapsedMs: Math.round(performance.now() - eventStart) });
-      return { event: eventWithVideo, matches };
+      return { event: eventWithVideo, matches, matchDataWarnings };
       }));
       enrichedEvents.push(...batch);
     }
@@ -489,7 +425,7 @@ Deno.serve(async (req: Request) => {
     })().catch(error => console.error("Background video discovery failed", error)));
     console.log("match_history_complete", { teamNumber, events: enrichedEvents.length, elapsedMs: Math.round(performance.now() - requestStart) });
 
-    return json({ success: true, season: seasonYear, teamNumber, events: enrichedEvents });
+    return json({ success: true, season: seasonYear, teamNumber: wholeEvent ? null : teamNumber, mode, events: enrichedEvents });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown FIRST API error.";
     console.error("FTC team match history failed:", message);

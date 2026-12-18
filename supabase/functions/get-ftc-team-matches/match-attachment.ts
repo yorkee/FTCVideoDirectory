@@ -35,15 +35,16 @@ export function matchesPublishedIdentity(row: PublishedMatch, official: Official
   const officialTeams = [...official.redTeams, ...official.blueTeams];
   const teams = row.ftc_match_teams;
   const exactIdentity = row.match_number === official.matchNumber && row.first_series === official.firstSeries;
-  const roster = officialTeams.map(t => `${String(t.station).toLowerCase()}:${Number(t.teamNumber)}`).sort().join(",");
-  if (exactIdentity && teams.map(t => `${t.alliance}${t.station}:${t.team_number}`).sort().join(",") === roster) return true;
-  if (teams.length !== 4 || officialTeams.length !== 4 ||
-      !teams.every(t => t.alliance == null && t.station == null)) return false;
-
   const actualNumbers = teams.map(t => Number(t.team_number)).sort((a,b) => a-b);
   const officialNumbers = officialTeams.map(t => Number(t.teamNumber)).sort((a,b) => a-b);
-  if (new Set(actualNumbers).size !== 4 || new Set(officialNumbers).size !== 4 ||
+  if (teams.length !== 4 || officialTeams.length !== 4 ||
+      new Set(actualNumbers).size !== 4 || new Set(officialNumbers).size !== 4 ||
+      actualNumbers.some(n => !Number.isInteger(n) || n <= 0) ||
       actualNumbers.join(",") !== officialNumbers.join(",")) return false;
+  const roster = officialTeams.map(t => `${String(t.station).toLowerCase()}:${Number(t.teamNumber)}`).sort().join(",");
+  const stationMatch = teams.map(t => `${t.alliance}${t.station}:${t.team_number}`).sort().join(",") === roster;
+  if (exactIdentity && stationMatch) return true;
+  if (!stationMatch && !teams.every(t => t.alliance == null && t.station == null)) return false;
 
   if (phase === "qualification") return row.match_number === official.matchNumber;
   if (phase !== "playoff") return false;
@@ -56,7 +57,10 @@ export function matchesPublishedIdentity(row: PublishedMatch, official: Official
       (final === official.matchNumber || final === official.firstSeries);
   }
 
-  // Preserve the existing legacy ordinary-playoff convention.
-  const displayNumber = Number(official.description.match(/(?:playoff|match)\s*#?\s*(\d+)/i)?.[1] ?? 0);
-  return row.first_series === 0 && displayNumber > 0 && row.match_number === displayNumber;
+  // For a normal bracket game, either the exact raw official identity or
+  // the legacy displayed bracket number can identify the four-team roster.
+  const displayNumber = Number(official.description.match(/\b(?:match\s+(?:M\s*)?|playoffs?\s+|M\s*)#?\s*(\d+)\s*$/i)?.[1] ?? 0);
+  if (displayNumber <= 0 || ![official.matchNumber, official.firstSeries].includes(displayNumber)) return false;
+  return (exactIdentity && row.first_series > 0) ||
+    (row.first_series === 0 && row.match_number === displayNumber);
 }

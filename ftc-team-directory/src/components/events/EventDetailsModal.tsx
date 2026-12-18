@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { eventLocation, type EventRow } from './types';
 import EventVideos from './EventVideos';
+import EventMatches from './EventMatches';
 
 export default function EventDetailsModal({ event, onClose }: {
   event: EventRow;
@@ -24,7 +25,7 @@ export default function EventDetailsModal({ event, onClose }: {
       onClick={onClose}
     >
       <div
-        className="team-modal"
+        className="team-modal event-details-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="event-title"
@@ -41,9 +42,11 @@ export default function EventDetailsModal({ event, onClose }: {
         <span className="modal-kicker">FTC EVENT · {event.season_year}</span>
         <div className="modal-number">{event.event_code}</div>
         <h2 id="event-title">{event.event_name}</h2>
-        <p>{eventLocation(event)}</p>
-        <p>{event.venue}</p>
-        <p>{[event.date_start, event.date_end].filter(Boolean).join(' – ')}</p>
+        <div className="event-detail-meta">
+          {eventLocation(event) && <p>{eventLocation(event)}</p>}
+          {event.venue && <p>{event.venue}</p>}
+          {(event.date_start || event.date_end) && <p>{[event.date_start, event.date_end].filter(Boolean).join(' – ')}</p>}
+        </div>
         <p>
           <a
             href={officialUrl}
@@ -54,6 +57,7 @@ export default function EventDetailsModal({ event, onClose }: {
           </a>
         </p>
         <EventVideos event={event} />
+        <EventMatches event={event} />
         <button
           className="modal-done"
           onClick={onClose}
